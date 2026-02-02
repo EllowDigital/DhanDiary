@@ -43,6 +43,31 @@ https://github.com/EllowDigital/DhanDiary/blob/master/shareapp-link.txt
 
 ---
 
+## 🧪 Verification & Testing
+
+To help you check the app's features, here are the details you need.
+
+### 👤 Demo Account
+Use these credentials to test **Login** and **Cloud Sync** verification:
+
+- **Email:** `reviewer@dhandiary.com`
+- **Password:** `tester6174`
+
+### 🔑 Login & Verification Notes
+- **Google & GitHub Login:** No email verification required.
+- **Email/Password Login:**
+  - **Existing accounts:** Log in directly.
+  - **New sign-ups:** Require email verification link check before first login.
+  - **Demo Account:** Already verified and ready for immediate testing.
+
+### ✅ What to Test
+- **Authentication:** Login and logout flows.
+- **Transactions:** Add, view, and delete income/expense entries.
+- **Offline Mode:** App works fully without internet (data syncs when back online).
+- **Stability:** Basic navigation and app performance.
+
+---
+
 ## 👨‍💻 About
 
 Built and maintained by **Sarwan (EllowDigital)** as an independent project.
