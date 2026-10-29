@@ -7,7 +7,7 @@ DhanDiary is an offline-first personal finance app for tracking income and expen
 - **Source code:** https://github.com/EllowDigital/DhanDiary
 - **Maintainer:** [@devsarwan](https://github.com/devsarwan) · EllowDigital
 
-> **Open-source project:** Contributions are welcome. Cloud features are under security review; read the security notes below before configuring cloud features or deploying your own instance.
+> **Open-source project:** Contributions are welcome. Cloud features are under security review; see [security release blocker #54](https://github.com/EllowDigital/DhanDiary/issues/54) and read the security notes below before configuring cloud features or deploying your own instance.
 
 ## Features
 
