@@ -1,144 +1,89 @@
-# DhanDiary — Personal Finance Made Simple
+<div align="center">
 
-DhanDiary is an offline-first personal finance app for tracking income and expenses, reviewing transaction history, and understanding spending from a lightweight mobile interface.
+<img src="assets/icon.png" alt="DhanDiary app icon" width="96">
 
-- **Live web landing/app:** https://dhandiary.netlify.app/
-- **Android app listing:** [Indus Appstore](https://www.indusappstore.com/apps/finance/dhandiary/com.ellowdigital.dhandiary/?page=details&id=com.ellowdigital.dhandiary)
-- **Source code:** https://github.com/EllowDigital/DhanDiary
-- **Maintainer:** [@devsarwan](https://github.com/devsarwan) · EllowDigital
+# DhanDiary
 
-> **Open-source project:** Contributions are welcome. Cloud features are under security review; see [security release blocker #54](https://github.com/EllowDigital/DhanDiary/issues/54) and read the security notes below before configuring cloud features or deploying your own instance.
+**Personal finance made simple.**
 
-## Features
+An offline-first mobile app for tracking income, expenses and spending.
 
-- Income and expense tracking
-- Offline-first transaction storage using SQLite
-- Transaction history, categories, and spending summaries/charts
-- Optional online account and cloud-sync integrations
-- Export and sharing utilities
-- Optional biometric authentication support
-- Jest tests, TypeScript checks, ESLint, and Prettier tooling
+[![Website](https://img.shields.io/badge/Website-DhanDiary-2563EB?style=for-the-badge)](https://dhandiary.netlify.app/)
+[![Android](https://img.shields.io/badge/Android-Indus%20Appstore-3DDC84?style=for-the-badge)](https://www.indusappstore.com/apps/finance/dhandiary/com.ellowdigital.dhandiary/?page=details&id=com.ellowdigital.dhandiary)
 
-Feature availability depends on local configuration and platform support.
+![Expo](https://img.shields.io/badge/Expo-SDK%2054-000020?style=flat-square)
+![React Native](https://img.shields.io/badge/React%20Native-61DAFB?style=flat-square)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square)
+![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square)
 
-## Technology stack
+</div>
 
-- React Native, Expo SDK 54, and TypeScript
-- SQLite through `expo-sqlite`
-- Optional Neon Serverless PostgreSQL integration
-- Clerk integration for authentication-related flows
-- React Navigation
-- Jest, ESLint, Prettier, and TypeScript
+---
 
-## Security before running cloud mode
+## Overview
 
-**Do not put production credentials in the app or in Git.** Mobile app bundles can be inspected, including configuration values supplied at build time.
+- Income and expense tracking, categories, history and spending charts.
+- Offline-first SQLite storage, exports and sharing.
+- Optional biometric authentication, account and cloud-sync integrations (configuration and platform dependent).
 
-The current codebase still includes direct Neon client calls and legacy account-deletion paths that accept secret-like values from client configuration. Treat cloud mode as **experimental for self-hosting** until those flows are moved behind a trusted backend with server-side credentials and appropriate per-user authorization.
+> **Cloud security release blocker:** Read [issue #54](https://github.com/EllowDigital/DhanDiary/issues/54) before enabling online features. Local/offline development is recommended until the affected cloud flows are remediated.
 
-- Never place a production `NEON_URL`, database password, Clerk secret key, `DELETE_API_KEY`, or other server secret in an Expo app configuration or mobile build.
-- `EXPO_PUBLIC_*` variables and values placed under Expo's public app configuration must be treated as visible to the client. A Clerk **publishable** key is designed to be public; a Clerk secret key is not.
-- Use a separate development database with test data. Do not run migration or backfill scripts against production when following these development instructions.
-- Keep `.env` untracked. See [Security Policy](SECURITY.md) for reporting and handling sensitive information.
-- Before publishing a repository with existing Git history, audit historical commits and remove any previously committed credentials from history. Rotate any exposed credentials as well.
+## Quick start
 
-## Getting started
-
-### Prerequisites
-
-- Node.js `>=20.19.4` (see `package.json`)
-- npm
-- Expo Go or an Android/iOS development environment, depending on the features you want to test
-
-### Install
+Requires Node.js 20.19.4+, npm, and Expo Go or a native development environment.
 
 ```bash
 git clone https://github.com/EllowDigital/DhanDiary.git
 cd DhanDiary
+git switch dev
 npm ci
 ```
 
-Create your local environment file:
-
-**macOS/Linux**
-```bash
-cp .env.example .env
-```
-
-**Windows PowerShell**
-```powershell
-Copy-Item .env.example .env
-```
-
-Start with offline/local development first:
+Copy `.env.example` to `.env` (PowerShell: `Copy-Item .env.example .env`; macOS/Linux: `cp .env.example .env`), then start offline/local development:
 
 ```bash
 npx expo start
 ```
 
-Use the terminal instructions to open the app in Expo Go or a configured emulator. Some native modules and production-only functionality require a development build; Expo Go may not support every feature.
+Some native modules require a development build rather than Expo Go.
 
-### Optional services
+## Developer commands
 
-- For Clerk-powered flows, create your own Clerk development application and set your own publishable key in `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
-- For migrations and database scripts, use a dedicated development Neon database and set `NEON_URL` only in your local environment. Do **not** enable direct Neon access in a production mobile bundle.
-- Do not add credentials to source files, screenshots, issues, pull requests, or commits.
+| Command | Purpose |
+| :--- | :--- |
+| `npm run android` / `npm run ios` | Native development (iOS requires macOS) |
+| `npm run web` | Web target |
+| `npm test` | Jest tests |
+| `npm run check` | Formatting, lint and TypeScript checks |
+| `npm run typecheck` / `npm run lint` | Individual checks |
 
-The current app's cloud architecture is under security review. Do not use a production database or real personal financial information when experimenting with cloud integrations.
+See [package.json](package.json) for scripts. Some tests require service-specific configuration. Work on `dev` and open pull requests to `master`.
 
-## Useful commands
+## Architecture
 
-```bash
-npm start             # Start Expo
-npm run android       # Run Android native development build
-npm run ios           # Run iOS native development build (macOS required)
-npm run web           # Start web target
-npm test              # Run Jest tests
-npm run typecheck     # TypeScript checks
-npm run lint          # ESLint
-npm run format:check  # Prettier check
-npm run check         # Formatting, linting, and type checks
-```
+| Path | Responsibility |
+| :--- | :--- |
+| `App.tsx`, `src/navigation/` | Entry point and navigation |
+| `src/components/`, `src/screens/` | UI and screens |
+| `src/db/`, `src/sync/` | Local SQLite and synchronization |
+| `src/api/`, `src/services/` | Optional Neon and Clerk integrations |
+| `db/schema.sql`, `scripts/` | Database schema and maintenance |
+| `__tests__/` | Regression tests |
 
-Run tests and checks locally before submitting a change. Some checks or integration tests may require service-specific configuration.
+## Security and privacy
 
-## Project layout
+Cloud mode is experimental for self-hosting. Direct Neon calls and legacy account-deletion paths still accept secret-like client configuration; move these flows behind trusted backend authorization before production. Never put production `NEON_URL`, database passwords, Clerk secret keys, `DELETE_API_KEY` or server secrets in mobile bundles. `EXPO_PUBLIC_*` and public Expo config are visible to clients; only use intended publishable keys (for example `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`). Keep migration database credentials local and use separate test databases, never real financial records.
 
-```text
-App.tsx                 App entry and root setup
-src/components/         Reusable UI components
-src/screens/            App screens
-src/navigation/         Navigation setup
-src/db/                 Local SQLite persistence and sessions
-src/api/                Neon client integration
-src/sync/               Cloud sync operations
-src/services/           Authentication, sync, and app services
-db/schema.sql           PostgreSQL schema
-scripts/                Maintenance and database scripts
-__tests__/              Jest tests
-assets/                 App icons and images
-```
+Keep `.env` untracked. Audit Git history and rotate any exposed credentials before making a repository public. Optional analytics requires reviewing event payloads and updating privacy disclosures; do not claim tracker-free operation without auditing the configuration.
 
-## Privacy notes
+## Contributing & license
 
-DhanDiary stores transaction data locally and includes optional online integrations. The repository also contains an analytics helper: if you configure an analytics endpoint, review exactly which events and payloads are sent, and update your privacy disclosures accordingly. Do not describe a custom deployment as tracker-free unless you have audited its configuration and behavior.
+Read [Contributing](CONTRIBUTING.md), [Code of Conduct](CODE_OF_CONDUCT.md), [Security](SECURITY.md) and [Maintenance](MAINTENANCE.md). Use [Issues](https://github.com/EllowDigital/DhanDiary/issues) for reproducible bugs and report security concerns privately.
 
-Review the in-app privacy policy and applicable service-provider terms before using cloud features with real users.
+Licensed under the [MIT License](LICENSE); third-party packages and assets retain their own terms. Contributions welcome.
 
-## Contributing
+---
 
-Contributions are welcome. Please read:
-
-- [Contributing guide](CONTRIBUTING.md)
-- [Code of Conduct](CODE_OF_CONDUCT.md)
-- [Security Policy](SECURITY.md)
-
-Open an issue to discuss significant changes before investing in a large pull request. Never submit private financial data or credentials.
-
-## License
-
-DhanDiary is licensed under the [MIT License](LICENSE). This license applies to the project code owned by its licensors; third-party packages and assets remain subject to their own licenses.
-
-## Support
-
-Please use GitHub Issues for reproducible bugs and feature requests. For security-sensitive reports, follow [SECURITY.md](SECURITY.md) rather than posting details publicly.
+<div align="center">
+<sub>Developed by <a href="https://github.com/EllowDigital">EllowDigital</a></sub>
+</div>
