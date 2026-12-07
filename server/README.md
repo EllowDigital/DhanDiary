@@ -1,35 +1,7 @@
-# Clerk delete server
+# Legacy account deletion server
 
-This is a minimal example server that performs secure deletion of a Clerk user
-using the Clerk Admin API. Deploy this on a backend you control — do NOT embed
-your `CLERK_SECRET` in a mobile client.
+**Do not deploy this example in production.** It is retained for migration reference only. A shared deletion key is not sufficient authorization, and the existing client-supplied identity model requires remediation.
 
-Setup:
+A replacement service must verify the user's authentication token with the identity provider, derive the target identity from that verified token, apply per-user authorization to all affected records, rate-limit requests and keep admin credentials exclusively on the server. Validate deletion and failure handling with synthetic data.
 
-1. Install dependencies:
-
-```bash
-npm install express node-fetch body-parser
-```
-
-2. Set environment variables (example):
-
-```bash
-export CLERK_SECRET="sk_xxx"
-export DELETE_API_KEY="some-shared-secret"
-node clerk-delete-server.js
-```
-
-3. Call the endpoint from your app (example curl):
-
-```bash
-curl -X POST https://your-server.example.com/delete-user \
-  -H "Content-Type: application/json" \
-  -H "x-delete-key: some-shared-secret" \
-  -d '{"userId":"clerk_user_id_here"}'
-```
-
-Notes:
-
-- The server requires `CLERK_SECRET`. Protect this server (auth, rate-limits).
-- Client should authenticate to your server (e.g., via session cookie, token).
+Never bundle Clerk admin credentials or shared deletion keys in a mobile application. See [security policy](../SECURITY.md), [release gate](../docs/OPEN_SOURCE_RELEASE.md) and issue #54.

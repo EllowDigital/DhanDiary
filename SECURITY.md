@@ -22,3 +22,7 @@ Report security concerns privately to the maintainers through a contact channel 
 ## Supported versions
 
 Security fixes are currently considered for the latest development version. Maintainers will update this policy if formal release support is introduced.
+
+## Public release gate
+
+Publication is blocked until the checks in [Open-source release gate](docs/OPEN_SOURCE_RELEASE.md) are verified. The legacy direct database and account-deletion integrations are not approved for production. Do not post raw secret-scanner findings or database records in public issues. Enable a private vulnerability reporting channel before publication.

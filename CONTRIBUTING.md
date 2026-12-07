@@ -35,12 +35,12 @@ Some online features require a separately configured Clerk application and a ded
 
 Run the checks available in the project before submitting:
 
-   ```bash
-   npm test
-   npm run typecheck
-   npm run lint
-   npm run format:check
-   ```
+```bash
+npm test
+npm run typecheck
+npm run lint
+npm run format:check
+```
 
 Please mention any checks you could not run in your pull request.
 
@@ -56,3 +56,7 @@ Please mention any checks you could not run in your pull request.
 ## Reporting bugs
 
 Include the app/platform, steps to reproduce, expected behavior, actual behavior, and relevant sanitized logs. Never post passwords, access tokens, database URLs, personal data, or unredacted exports.
+
+## Branches and licensing
+
+Base contributions on `dev`. Maintainers promote reviewed changes from `dev` to `master`. Once public, external contributors may use forks and open PRs against `dev`. Submit only code and assets you have the right to contribute under the [MIT License](LICENSE), preserving third-party notices. Check the [release gate](docs/OPEN_SOURCE_RELEASE.md) before proposing deployment changes. No production services or credentials are required for ordinary offline contributions.
