@@ -25,4 +25,4 @@ Security fixes are currently considered for the latest development version. Main
 
 ## Public release gate
 
-Publication is blocked until the checks in [Open-source release gate](docs/OPEN_SOURCE_RELEASE.md) are verified. The legacy direct database and account-deletion integrations are not approved for production. Do not post raw secret-scanner findings or database records in public issues. Enable a private vulnerability reporting channel before publication.
+Security clearance remains blocked until the checks in [Open-source release gate](docs/OPEN_SOURCE_RELEASE.md) are verified. The legacy direct database and account-deletion integrations are not approved for production. Do not post raw secret-scanner findings or database records in public issues. Enable a private vulnerability reporting channel and restrict public access while remediation remains incomplete.

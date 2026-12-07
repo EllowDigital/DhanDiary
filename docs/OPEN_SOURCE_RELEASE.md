@@ -1,6 +1,6 @@
 # Open-source release gate
 
-**Status: blocked.** This is a maintainer checklist, not a certification. See issue #54. Keep the repository private until every required item is verified. Do not publish sensitive evidence in issues or pull requests.
+**Status: public repository; security clearance incomplete.** This is a maintainer checklist, not a certification. See issue #54. Restrict access while credential rotation and history remediation are outstanding. Do not publish sensitive evidence in issues or pull requests.
 
 ## 1. Credentials and history
 
@@ -31,7 +31,7 @@
 
 - [ ] Obtain maintainer sign-off on the exact commit and publication method.
 - [ ] Confirm sensitive history and GitHub metadata are not included. If they cannot be reliably sanitized, publish a clean repository instead.
-- [ ] Change visibility only after the above gates are complete, and verify the public view while signed out.
+- [ ] Verify the public view only after the above gates are complete; public visibility has already been enabled, so treat historical credential exposure as urgent.
 - [ ] Publish release notes that accurately describe available features and limitations; invite genuine contributions.
 
 Keep production credentials, user data and internal analytics infrastructure private. Public source does not imply production access. Do not claim security readiness or program eligibility until independently verified.
