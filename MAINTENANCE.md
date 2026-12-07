@@ -6,7 +6,7 @@ This document outlines the dependency management strategy for DhanDiary, includi
 
 ## Current Status (v2.5.2)
 
-✅ **All dependencies are up-to-date and optimized**
+**Historical dependency baseline — current security and compatibility checks are required.**
 
 - Zero deprecation warnings
 - Full Expo SDK 54 compatibility
@@ -66,7 +66,7 @@ These are automatically managed by npm and may show deprecation warnings. **No m
 
 - Old versions of `yargs`, `commander` in build tools
 - Legacy polyfills in some dev dependencies
-- These don't affect app functionality or security
+- Assess each warning for security, compatibility and functionality before accepting it
 
 ### 3. Development Dependencies
 
@@ -137,7 +137,8 @@ npm ls --depth=0
 
    ```bash
    npm install  # Update package.json & package-lock.json
-   npm run check  # Run linting, type-checking, tests
+   npm run check  # Run formatting, lint and type checking
+   npm test -- --runInBand  # Run regression tests
    npx expo start -c  # Test the app
    ```
 
@@ -183,8 +184,9 @@ Before running `eas build` or `eas build --platform android`:
 # 1. Check dependencies
 npx expo install --check
 
-# 2. Run full tests
+# 2. Run quality checks and tests
 npm run check
+npm test -- --runInBand
 
 # 3. Clean build
 npm run clean
@@ -201,7 +203,7 @@ eas build --platform android
 
 ### Deprecation Warnings That Can Be Ignored
 
-These warnings may appear in transitive dependencies but **do NOT affect your app**:
+These warnings may appear in transitive dependencies and must be assessed individually for impact:
 
 - **yargs deprecation** (in build tools) - used by old CLI packages, replaced by newer versions
 - **fsevents warning** (macOS only) - optional native module for file watching
@@ -272,3 +274,7 @@ npx expo install
 **Expo SDK:** 54.0.31  
 **React:** 19.1.0  
 **React Native:** 0.81.5
+
+## Public release
+
+See [release gate](docs/OPEN_SOURCE_RELEASE.md). Existing dependency update PRs need individual review; historical compatibility claims do not establish present security. Do not publish production builds from unreviewed changes.

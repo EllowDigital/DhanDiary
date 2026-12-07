@@ -119,3 +119,16 @@ coverage/
 # yarn.lock
 # pnpm-lock.yaml
 .env
+
+# Local financial databases, exports and security scan output
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+/exports/
+/backups/
+/gitleaks-report.json
+/gitleaks-report.sarif
