@@ -12,12 +12,12 @@ An offline-first mobile application for tracking income, expenses and spending.
 [![Android](https://img.shields.io/badge/Android-Indus%20Appstore-3DDC84?style=for-the-badge)](https://www.indusappstore.com/apps/finance/dhandiary/com.ellowdigital.dhandiary/?page=details&id=com.ellowdigital.dhandiary)
 
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
-![Expo](https://img.shields.io/badge/Expo-SDK%2054-000020?style=flat-square)
+![Expo](https://img.shields.io/badge/Expo-SDK%20migration-000020?style=flat-square)
 ![React Native](https://img.shields.io/badge/React%20Native-61DAFB?style=flat-square)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?style=flat-square)
 
-[Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) · [Contributing](#contributing)
+[Website source](https://github.com/EllowDigital/DhanDairy-Web) · [Features](#features) · [Quick start](#quick-start) · [Architecture](#architecture) · [Contributing](#contributing)
 
 </div>
 
@@ -38,11 +38,11 @@ DhanDiary brings personal income and expense tracking, transaction history and s
 | Access             | Optional biometric authentication, subject to platform support                 |
 | Online integration | Optional account and synchronization flows; see the security restriction below |
 
-> **Release status:** The code is MIT-licensed, but public release is blocked pending credential rotation, history review and cloud security remediation. See [release checklist](docs/OPEN_SOURCE_RELEASE.md) and [issue #54](https://github.com/EllowDigital/DhanDiary/issues/54). Do not enable direct database access in a client or use the legacy deletion service in production.
+> **Release status:** This repository is public and MIT-licensed. Credential rotation, history review and cloud security remediation are still required; public visibility is not a security certification. See [release checklist](docs/OPEN_SOURCE_RELEASE.md) and [issue #54](https://github.com/EllowDigital/DhanDiary/issues/54). Do not enable direct database access in a client or use the legacy deletion service in production.
 
 ## Quick start
 
-Requires Node.js 20.19.4+, npm and an Expo-compatible development environment. Some native modules require a development build rather than Expo Go.
+Requires Node.js 20.19.4+, npm and an Expo-compatible development environment. Some native modules require a development build rather than Expo Go. The merged Expo SDK 58 dependency update needs coordinated native dependency validation; do not assume the current native build is compatible.
 
 ```bash
 git clone https://github.com/EllowDigital/DhanDiary.git

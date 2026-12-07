@@ -278,3 +278,7 @@ npx expo install
 ## Public release
 
 See [release gate](docs/OPEN_SOURCE_RELEASE.md). Existing dependency update PRs need individual review; historical compatibility claims do not establish present security. Do not publish production builds from unreviewed changes.
+
+## SDK migration status
+
+PR #79 upgraded Expo to SDK 58 but the project still declares React Native 0.81.5 and SDK 54-era modules. Validate and align the entire dependency set before distributing native builds. Run Expo dependency checks, regression tests and native build validation. The security update alone does not establish compatibility.
