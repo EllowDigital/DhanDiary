@@ -1,23 +1,23 @@
 name: Bug report
 description: Report a reproducible problem in DhanDiary
-title: "[Bug]: "
-labels: ["bug"]
+title: '[Bug]: '
+labels: ['bug']
 body:
   - type: markdown
     attributes:
-      value: "Please do not include passwords, tokens, database URLs, financial records, or other private data."
+      value: 'Please do not include passwords, tokens, database URLs, financial records, or other private data.'
   - type: input
     id: version
     attributes:
       label: App version
-      placeholder: "e.g. 2.5.2 or current Git commit"
+      placeholder: 'e.g. 2.5.2 or current Git commit'
     validations:
       required: true
   - type: input
     id: platform
     attributes:
       label: Platform and device
-      placeholder: "e.g. Android 15 / Pixel emulator"
+      placeholder: 'e.g. Android 15 / Pixel emulator'
     validations:
       required: true
   - type: textarea

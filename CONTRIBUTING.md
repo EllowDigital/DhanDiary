@@ -35,12 +35,12 @@ Some online features require a separately configured Clerk application and a ded
 
 Run the checks available in the project before submitting:
 
-   ```bash
-   npm test
-   npm run typecheck
-   npm run lint
-   npm run format:check
-   ```
+```bash
+npm test
+npm run typecheck
+npm run lint
+npm run format:check
+```
 
 Please mention any checks you could not run in your pull request.
 

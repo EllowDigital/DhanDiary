@@ -29,13 +29,13 @@ DhanDiary brings personal income and expense tracking, transaction history and s
 
 ## Features
 
-| Capability | Description |
-| :--- | :--- |
-| Transactions | Income, expenses, categories and transaction history |
-| Insights | Spending summaries and charts |
-| Local storage | SQLite-backed offline workflows |
-| Export | Supported export and sharing utilities |
-| Access | Optional biometric authentication, subject to platform support |
+| Capability         | Description                                                                    |
+| :----------------- | :----------------------------------------------------------------------------- |
+| Transactions       | Income, expenses, categories and transaction history                           |
+| Insights           | Spending summaries and charts                                                  |
+| Local storage      | SQLite-backed offline workflows                                                |
+| Export             | Supported export and sharing utilities                                         |
+| Access             | Optional biometric authentication, subject to platform support                 |
 | Online integration | Optional account and synchronization flows; see the security restriction below |
 
 > **Release status:** The code is MIT-licensed, but public release is blocked pending credential rotation, history review and cloud security remediation. See [release checklist](docs/OPEN_SOURCE_RELEASE.md) and [issue #54](https://github.com/EllowDigital/DhanDiary/issues/54). Do not enable direct database access in a client or use the legacy deletion service in production.
@@ -59,28 +59,28 @@ npx expo start
 
 ## Developer commands
 
-| Command | Purpose |
-| :--- | :--- |
-| `npm run android` / `npm run ios` | Native development (iOS requires macOS) |
-| `npm run web` | Web target |
-| `npm test -- --runInBand` | Jest regression tests |
-| `npm run check` | Formatting, lint and TypeScript checks |
-| `npm run typecheck` / `npm run lint` | Individual checks |
-| `npx expo install --check` | Expo dependency compatibility |
+| Command                              | Purpose                                 |
+| :----------------------------------- | :-------------------------------------- |
+| `npm run android` / `npm run ios`    | Native development (iOS requires macOS) |
+| `npm run web`                        | Web target                              |
+| `npm test -- --runInBand`            | Jest regression tests                   |
+| `npm run check`                      | Formatting, lint and TypeScript checks  |
+| `npm run typecheck` / `npm run lint` | Individual checks                       |
+| `npx expo install --check`           | Expo dependency compatibility           |
 
 Some integration tests require separately configured development services. Never connect test scripts or migrations to production.
 
 ## Architecture
 
-| Path | Responsibility |
-| :--- | :--- |
-| `App.tsx`, `src/navigation/` | Entry point and navigation |
-| `src/components/`, `src/screens/` | UI and screens |
-| `src/db/`, `src/sync/` | Local SQLite and synchronization |
-| `src/api/`, `src/services/` | Optional Neon and Clerk integrations |
-| `db/schema.sql`, `scripts/` | Database schema and maintenance |
-| `server/` | Legacy server example; not approved for production |
-| `__tests__/` | Regression tests |
+| Path                              | Responsibility                                     |
+| :-------------------------------- | :------------------------------------------------- |
+| `App.tsx`, `src/navigation/`      | Entry point and navigation                         |
+| `src/components/`, `src/screens/` | UI and screens                                     |
+| `src/db/`, `src/sync/`            | Local SQLite and synchronization                   |
+| `src/api/`, `src/services/`       | Optional Neon and Clerk integrations               |
+| `db/schema.sql`, `scripts/`       | Database schema and maintenance                    |
+| `server/`                         | Legacy server example; not approved for production |
+| `__tests__/`                      | Regression tests                                   |
 
 ## Security and privacy
 
