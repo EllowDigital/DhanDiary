@@ -5,18 +5,30 @@ on:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   build-apk:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.deleted && github.event.before != github.event.after && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - name: Checkout pushed commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '24.x'
+          cache: npm
+
+      - name: Verify APK-only build profile
+        run: |
+          node -e "const p = require('./eas.json').build.production; if (!p || p.android?.buildType !== 'apk' || p.android?.gradleCommand || p.gradleCommand || p.extends) { console.error('Production must explicitly build an Android APK without a custom Gradle command or inherited profile.'); process.exit(1); }"
 
       - name: Install EAS CLI
         run: npm install -g eas-cli
@@ -24,10 +36,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build APK (expo.dev will build it)
+      - name: Build Android APK on Expo EAS
         env:
           EXPO_TOKEN: ${{ secrets.EAS_TOKEN }}
-        run: eas build -p android --profile production --non-interactive
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Missing GitHub Actions secret EAS_TOKEN"
+            exit 1
+          fi
+          eas build --platform android --profile production --non-interactive
 
       - name: Done message
-        run: echo "Build started successfully! Visit https://expo.dev/accounts/devsarwan/projects/DhanDiary/builds to download the APK."
+        run: echo "APK build completed successfully. Visit https://expo.dev/accounts/devsarwan/projects/DhanDiary/builds to download it."
