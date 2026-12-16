@@ -55,6 +55,14 @@ Country/currency code shape checks are not an authoritative ISO dataset or full 
 11. Run full CI, migration and device tests. Obtain explicit approval before production SQL or
     merging to master. Document actual recovery/rollback rehearsal results before release.
 
+## Synthetic SQLite verification
+
+Run `node scripts/test-finance-migration.js` on Node 22.13+ or 24. The fixture uses an
+in-memory database only. It verifies replay, complete existing row preservation including
+pending and deleted rows, duplicate-name rejection within one owner, the same name across
+owners, category archival without transaction changes, and rollback on an injected SQL error.
+This test is part of GitHub quality checks; it does not prove live Neon or device migration safety.
+
 ## Recovery
 
 Before any new-feature writes, a failed transactional draft should roll back without changing
