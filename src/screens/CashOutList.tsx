@@ -119,7 +119,9 @@ const SwipeableExpenseItem = React.memo(({ item, onEdit, onDelete }: any) => {
             <Text style={styles.compactCategory} numberOfLines={1}>
               {item.category}
             </Text>
-            <Text style={styles.compactAmount}>-{formatLedgerAmount(Number(item.amount), currencyOf(item))}</Text>
+            <Text style={styles.compactAmount}>
+              -{formatLedgerAmount(Number(item.amount), currencyOf(item))}
+            </Text>
           </View>
           <View style={styles.compactSubRow}>
             <Text style={styles.compactNote} numberOfLines={1}>
@@ -321,7 +323,7 @@ const CashOutList = () => {
       <View style={{ paddingHorizontal: isTablet ? 0 : 0 }}>
         <ScreenHeader
           title="Expenses"
-          subtitle="Track your daily spending"
+          subtitle={`Track your daily spending · ${ledgerCurrency}`}
           showScrollHint={false}
           useSafeAreaPadding={true}
         />

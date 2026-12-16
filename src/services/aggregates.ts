@@ -64,6 +64,7 @@ const aggregateLocally = async (
   // user sees on screen (not UTC day boundaries).
   const startKey = start.startOf('day').format('YYYY-MM-DD');
   const endKey = end.endOf('day').format('YYYY-MM-DD');
+  const params = currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey];
 
   const localDayExpr = "strftime('%Y-%m-%d', COALESCE(date, created_at), 'localtime')";
 
@@ -83,7 +84,7 @@ const aggregateLocally = async (
       AND ${localDayExpr} <= ?;
   `;
 
-  const [, totalRes] = await executeSqlAsync(totalSql, currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey]);
+  const [, totalRes] = await executeSqlAsync(totalSql, params);
   const totalRow = totalRes.rows.length ? totalRes.rows.item(0) : null;
 
   const totalIn = Number(totalRow?.total_in || 0);
@@ -106,7 +107,7 @@ const aggregateLocally = async (
     GROUP BY ${bucketExpr}
     ORDER BY ${bucketExpr};
   `;
-  const [, trendRes] = await executeSqlAsync(trendSql, currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey]);
+  const [, trendRes] = await executeSqlAsync(trendSql, params);
   const trendMap = new Map<string, number>();
   for (let i = 0; i < trendRes.rows.length; i++) {
     const r: any = trendRes.rows.item(i) || {};
@@ -151,7 +152,7 @@ const aggregateLocally = async (
     ORDER BY value DESC
     LIMIT 8;
   `;
-  const [, catRes] = await executeSqlAsync(catSql, currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey]);
+  const [, catRes] = await executeSqlAsync(catSql, params);
   const pie = [] as { name: string; value: number; count: number }[];
   for (let i = 0; i < catRes.rows.length; i++) {
     const r: any = catRes.rows.item(i) || {};

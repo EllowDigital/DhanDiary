@@ -108,6 +108,7 @@ const AddEntryScreen: React.FC = () => {
   const [typeIndex, setTypeIndex] = useState(initialType);
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [currency, setCurrency] = useState('INR');
+  const displayCurrency = editingParamId ? currency : preferences.currency;
   const [date, setDate] = useState<Date>(new Date());
   const [saving, setSaving] = useState(false);
 
@@ -358,7 +359,7 @@ const AddEntryScreen: React.FC = () => {
       type: toCanonical(activeType.value),
       category: ensureCategory(category),
       note: note.trim(),
-      ...(!editingLocalId ? { currency } : {}),
+      ...(!editingLocalId ? { currency: preferences.currency } : {}),
       date: date.toISOString(),
     };
 
@@ -462,7 +463,7 @@ const AddEntryScreen: React.FC = () => {
                 <Text style={[styles.inputLabel, { color: activeType.color }]}>AMOUNT</Text>
                 <View style={styles.amountInputRow}>
                   <Animated.Text style={[styles.currencySymbol, { color: themeColor }]}>
-                    {currency}
+                    {displayCurrency}
                   </Animated.Text>
                   <TextInput
                     value={amount}
@@ -484,7 +485,7 @@ const AddEntryScreen: React.FC = () => {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.gridLabel}>Currency</Text>
-                    <Text style={styles.gridValue}>{currency}</Text>
+                    <Text style={styles.gridValue}>{displayCurrency}</Text>
                     <Text style={styles.gridLabel}>
                       {editingParamId ? 'Original currency' : 'Default from Settings'}
                     </Text>
@@ -613,7 +614,13 @@ export default AddEntryScreen;
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background || '#F8FAFC' },
-  contentWrapper: { flex: 1, justifyContent: 'space-between' },
+  contentWrapper: {
+    flex: 1,
+    justifyContent: 'space-between',
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
   scrollContent: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 40 },
 
   /* TOGGLE */

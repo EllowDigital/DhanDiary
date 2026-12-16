@@ -356,7 +356,15 @@ const StatsScreen = () => {
     return () => {
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, [filter, rangeStart.valueOf(), rangeEnd.valueOf(), effectiveUserId, txCacheBuster, isOnline, ledgerCurrency]);
+  }, [
+    filter,
+    rangeStart.valueOf(),
+    rangeEnd.valueOf(),
+    effectiveUserId,
+    txCacheBuster,
+    isOnline,
+    ledgerCurrency,
+  ]);
 
   const currencySymbol = ledgerCurrency;
   const isEmptyPeriod = Boolean(stats && Number(stats.count || 0) === 0);
@@ -500,7 +508,7 @@ const StatsScreen = () => {
             )}
 
             {/* METRICS GRID */}
-            {stats && (
+            {stats && stats.currency === ledgerCurrency && (
               <View style={styles.gridContainer}>
                 <MetricCard
                   title="MAX IN"
@@ -533,7 +541,7 @@ const StatsScreen = () => {
             )}
 
             {/* PERFORMANCE GRID */}
-            {stats && (
+            {stats && stats.currency === ledgerCurrency && (
               <View style={styles.gridContainer}>
                 <MetricCard
                   title="AVG / DAY"
@@ -557,7 +565,7 @@ const StatsScreen = () => {
             )}
 
             {/* CHARTS */}
-            {stats && (
+            {stats && stats.currency === ledgerCurrency && (
               <>
                 <View style={styles.card}>
                   <Text style={styles.sectionTitle}>Spending Trend</Text>

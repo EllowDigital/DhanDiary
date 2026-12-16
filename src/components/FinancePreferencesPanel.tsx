@@ -76,7 +76,7 @@ export default function FinancePreferencesPanel() {
             <Text h4>{panel === 'currency' ? 'Default currency' : 'Manage categories'}</Text>
             <Text style={styles.note}>
               {panel === 'currency'
-                ? 'Applies to new transactions and ledger views. Switch back to view previous currencies; amounts stay unchanged.'
+                ? 'Applies to new transactions and ledger views. Switch back to view previous currencies.'
                 : 'Rename or remove categories for future use. Historical labels stay unchanged.'}
             </Text>
             <TextInput

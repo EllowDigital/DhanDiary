@@ -232,6 +232,13 @@ const SettingsScreen = () => {
 
   const handleLogout = async () => {
     if (isSigningOut) return;
+    if (!getNeonHealth().isConfigured) {
+      Alert.alert(
+        'Sign out unavailable',
+        'This build clears local data on sign-out and cannot restore it from cloud. Export records first.'
+      );
+      return;
+    }
 
     // Sign-out must be done online so we can sync pending changes first.
     try {

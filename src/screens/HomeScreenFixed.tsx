@@ -165,7 +165,8 @@ const CleanPieChart = React.memo(({ data, width }: { data: any[]; width: number 
 });
 
 // 3. RANK LIST
-const RankList = React.memo(({ data, total, currency }: { data: any[]; total: number; currency: string }) => (
+type RankListProps = { data: any[]; total: number; currency: string };
+const RankList = React.memo(({ data, total, currency }: RankListProps) => (
   <View style={styles.rankContainer}>
     {data.length === 0 ? (
       <Text style={[styles.emptyText, { textAlign: 'center', marginVertical: 20 }]}>

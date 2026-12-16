@@ -142,10 +142,6 @@ const ExportScreen = () => {
 
   const { entries: allEntries = [], refetch } = useEntries(resolvedUserId);
   const { preferences } = useFinancePreferences();
-  const entries = useMemo(
-    () => entriesForCurrency(allEntries, preferences.currency),
-    [allEntries, preferences.currency]
-  );
 
   // --- STATE ---
   const [exporting, setExporting] = useState(false);
@@ -159,6 +155,11 @@ const ExportScreen = () => {
 
   // Options
   const [format, setFormat] = useState<ExportFormat>('pdf');
+  const rowExport = format === 'csv' || format === 'json';
+  const entries = useMemo(
+    () => (rowExport ? allEntries : entriesForCurrency(allEntries, preferences.currency)),
+    [allEntries, preferences.currency, rowExport]
+  );
   const [includeNotes, setIncludeNotes] = useState(true);
   const [groupBy, setGroupBy] = useState<'none' | 'category'>('category');
 
@@ -301,7 +302,7 @@ const ExportScreen = () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
       const filePath = await exportToFile(format, finalData, {
-        title: `Report_${preferences.currency}_${dayjs().format('YYYY-MM-DD')}`,
+        title: `Report_${rowExport ? 'all' : preferences.currency}_${dayjs().format('YYYY-MM-DD')}`,
         periodLabel,
         groupBy: format === 'pdf' || format === 'excel' ? groupBy : 'none',
       });
@@ -343,7 +344,7 @@ const ExportScreen = () => {
       <View style={styles.headerContainer}>
         <ScreenHeader
           title="Export Data"
-          subtitle="Generate financial reports"
+          subtitle={rowExport ? 'All currencies · raw records' : `Reports · ${preferences.currency}`}
           showScrollHint={false}
           useSafeAreaPadding={false}
         />

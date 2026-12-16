@@ -366,7 +366,9 @@ const EditTransactionModal = React.memo(
                         onPress={() => setAmount(val)}
                         style={styles.quickChip}
                       >
-                        <Text style={styles.quickChipText}>{currency} {val}</Text>
+                        <Text style={styles.quickChipText}>
+                          {currency} {val}
+                        </Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -486,7 +488,7 @@ const HistoryScreen = () => {
   // We use useMemo but only for filtering, not for formatting every item.
   // Formatting is deferred to the renderItem component.
   const filtered = useMemo(() => {
-    const list = entriesForCurrency(entries || [], ledgerCurrency);
+    const list = entries || [];
     if (!list.length) return [];
 
     // Sort first (descending date)
@@ -509,16 +511,17 @@ const HistoryScreen = () => {
       const ts = resolveEntrySortKey(e);
       return ts >= cutoff;
     });
-  }, [entries, quickFilter, ledgerCurrency]);
+  }, [entries, quickFilter]);
 
   const summary = useMemo(() => {
     let net = 0;
-    filtered.forEach((e) => {
+    const ledgerRows = entriesForCurrency(filtered, ledgerCurrency);
+    ledgerRows.forEach((e) => {
       const amt = Number(e.amount) || 0;
       net += isIncome(e.type) ? amt : -amt;
     });
     return { net, count: filtered.length };
-  }, [filtered]);
+  }, [filtered, ledgerCurrency]);
 
   const handleSaveEdit = useCallback(
     async (id: string, updates: Partial<TransactionEntry>) => {
@@ -627,7 +630,7 @@ const HistoryScreen = () => {
       <View style={{ paddingHorizontal: width >= 768 ? spacing(4) : 0 }}>
         <ScreenHeader
           title="History"
-          subtitle="Transaction Log"
+          subtitle="All currencies · selected-currency balance"
           showScrollHint={false}
           useSafeAreaPadding={false}
         />

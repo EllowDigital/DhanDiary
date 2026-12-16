@@ -120,7 +120,9 @@ const SwipeableIncomeItem = React.memo(({ item, onEdit, onDelete }: any) => {
             <Text style={styles.compactCategory} numberOfLines={1}>
               {item.category}
             </Text>
-            <Text style={styles.compactAmount}>+{formatLedgerAmount(Number(item.amount), currencyOf(item))}</Text>
+            <Text style={styles.compactAmount}>
+              +{formatLedgerAmount(Number(item.amount), currencyOf(item))}
+            </Text>
           </View>
           <View style={styles.compactSubRow}>
             <Text style={styles.compactNote} numberOfLines={1}>
@@ -320,7 +322,7 @@ const CashInList = () => {
       <View style={{ paddingHorizontal: isTablet ? 0 : 0 }}>
         <ScreenHeader
           title="Income"
-          subtitle="Track your cash inflows"
+          subtitle={`Track your cash inflows · ${ledgerCurrency}`}
           showScrollHint={false}
           useSafeAreaPadding={true}
         />
