@@ -30,6 +30,7 @@
     "/* --- Database Scripts --- */": "",
     "migrate": "node ./scripts/migrate.js",
     "neon:migrate": "node ./scripts/run-neon-migrations.js",
+    "finance:prepare": "node ./scripts/prepare-finance-release.js",
     "/* --- Build Scripts --- */": "",
     "prebuild": "npm run lint && npm test && npx tsc --noEmit",
     "build:apk": "npm ci && npx expo prebuild --platform android --no-install && cd android && gradlew.bat assembleRelease --daemon --parallel -Dorg.gradle.jvmargs=-Xmx4g"

@@ -95,3 +95,16 @@ Switch currency in Settings to view other ledger totals; no conversion occurs.
 Only the listed two-decimal currencies are enabled for new local writes. Existing REAL storage
 and number-based aggregation are unchanged; exact decimal migration, other currencies,
 country selection, secure cloud sync and cross-device preferences remain pending.
+
+## Release preparation
+
+Run `npm run finance:prepare` after setting the isolated test branch URL and expected host in
+process environment variables NEON_TEST_DATABASE_URL and NEON_TEST_EXPECTED_HOST. PostgreSQL
+psql 17 or newer must be on PATH. It runs locked dependency installation, quality checks,
+unit tests, Expo compatibility checks and the synthetic SQLite test before executing the
+additive Neon draft twice in one repeatable-read transaction. Existing user and transaction
+rows are compared via temporary JSONB snapshots. By default the transaction rolls back.
+Use `npm run finance:prepare -- --apply-test` to commit the draft on the isolated test branch.
+Manually verify the endpoint and branch in Neon Console first; hostname matching cannot prove
+which branch is production. The runner does not deploy a backend, merge branches, run legacy
+migrations or enable production cloud sync. Do not use a production connection string.
