@@ -76,7 +76,7 @@ export default function FinancePreferencesPanel() {
             <Text h4>{panel === 'currency' ? 'Default currency' : 'Manage categories'}</Text>
             <Text style={styles.note}>
               {panel === 'currency'
-                ? 'Applies to new transactions and ledger views. Switch back to view previous currencies.'
+                ? 'Applies to new transactions. Switch currency to see another ledger.'
                 : 'Rename or remove categories for future use. Historical labels stay unchanged.'}
             </Text>
             <TextInput
@@ -143,8 +143,9 @@ export default function FinancePreferencesPanel() {
                             {
                               text: 'Remove',
                               style: 'destructive',
-                              onPress: () =>
-                                categoryAction(() => removeCategory(preferences.categories, name)),
+                              onPress: () => {
+                                categoryAction(() => removeCategory(preferences.categories, name));
+                              },
                             },
                           ])
                         }

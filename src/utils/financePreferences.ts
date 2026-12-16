@@ -53,11 +53,22 @@ export const entriesForCurrency = <T extends { currency?: string | null }>(
   currency: string
 ): T[] => entries.filter((entry) => currencyOf(entry) === currency);
 
-export const formatLedgerAmount = (amount: number, currency: string) =>
-  new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : undefined, {
-    style: 'currency',
-    currency,
-    currencyDisplay: 'code',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }).format(amount);
+const formatters = new Map<string, Intl.NumberFormat>();
+
+export const formatLedgerAmount = (amount: number, currency: string) => {
+  if (!Number.isFinite(amount)) return '—';
+  try {
+    let formatter = formatters.get(currency);
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : undefined, {
+        style: 'currency',
+        currency,
+        currencyDisplay: 'code',
+      });
+      formatters.set(currency, formatter);
+    }
+    return formatter.format(amount);
+  } catch {
+    return `${currency} ${amount}`;
+  }
+};

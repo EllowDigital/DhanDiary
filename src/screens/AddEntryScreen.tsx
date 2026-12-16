@@ -287,7 +287,6 @@ const AddEntryScreen: React.FC = () => {
       // If user navigated via "Add Income" button, respect that type
       setTypeIndex(isIncome(route.params?.type) ? 1 : 0);
       setCategory(preferences.categories[0] || DEFAULT_CATEGORY);
-      setCurrency(preferences.currency);
       setDate(new Date());
       setSaving(false);
     }
@@ -295,7 +294,6 @@ const AddEntryScreen: React.FC = () => {
 
   useEffect(() => {
     if (!editingParamId && preferencesReady) {
-      setCurrency(preferences.currency);
       setCategory((current) =>
         preferences.categories.includes(current) ? current : preferences.categories[0]
       );
@@ -460,7 +458,9 @@ const AddEntryScreen: React.FC = () => {
               <Animated.View
                 style={[styles.amountCard, { backgroundColor: themeBg, borderColor: themeBorder }]}
               >
-                <Text style={[styles.inputLabel, { color: activeType.color }]}>AMOUNT</Text>
+                <Text style={[styles.inputLabel, { color: activeType.color }]}>
+                  {editingParamId ? 'AMOUNT · ORIGINAL CURRENCY' : 'AMOUNT · SETTINGS DEFAULT'}
+                </Text>
                 <View style={styles.amountInputRow}>
                   <Animated.Text style={[styles.currencySymbol, { color: themeColor }]}>
                     {displayCurrency}
@@ -472,25 +472,13 @@ const AddEntryScreen: React.FC = () => {
                     placeholderTextColor="rgba(0,0,0,0.2)"
                     keyboardType="numeric"
                     style={[styles.amountInput, { color: activeType.color }]}
-                    autoFocus={!editingLocalId} // Only auto-focus on fresh entry
+                    accessibilityLabel={`Amount in ${displayCurrency}`}
                   />
                 </View>
               </Animated.View>
 
               {/* 3. DETAILS GRID */}
               <View style={styles.gridContainer}>
-                <View style={styles.gridCard}>
-                  <View style={styles.gridIconBg}>
-                    <MaterialIcon name="payments" size={22} color={colors.primary || '#2563EB'} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.gridLabel}>Currency</Text>
-                    <Text style={styles.gridValue}>{displayCurrency}</Text>
-                    <Text style={styles.gridLabel}>
-                      {editingParamId ? 'Original currency' : 'Default from Settings'}
-                    </Text>
-                  </View>
-                </View>
                 <Pressable style={styles.gridCard} onPress={() => setCategoryModalVisible(true)}>
                   <View style={styles.gridIconBg}>
                     <MaterialIcon name="category" size={22} color={colors.primary || '#2563EB'} />

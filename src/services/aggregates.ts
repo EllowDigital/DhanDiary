@@ -148,9 +148,9 @@ const aggregateLocally = async (
       ${currency ? "AND COALESCE(currency, 'INR') = ?" : ''}
       AND ${localDayExpr} >= ?
       AND ${localDayExpr} <= ?
+      AND type = 'expense'
     GROUP BY COALESCE(category,'Uncategorized')
-    ORDER BY value DESC
-    LIMIT 8;
+    ORDER BY value DESC;
   `;
   const [, catRes] = await executeSqlAsync(catSql, params);
   const pie = [] as { name: string; value: number; count: number }[];
@@ -308,7 +308,12 @@ export const aggregateWithPreferSummary = async (
   userId: string | undefined,
   start: dayjs.Dayjs,
   end: dayjs.Dayjs,
-  opts?: { signal?: AbortSignal; cacheBuster?: string | number; allowRemote?: boolean; currency?: string }
+  opts?: {
+    signal?: AbortSignal;
+    cacheBuster?: string | number;
+    allowRemote?: boolean;
+    currency?: string;
+  }
 ): Promise<StatResult> => {
   if (!userId) {
     return {
@@ -322,7 +327,7 @@ export const aggregateWithPreferSummary = async (
       stddev: 0,
       maxIncome: 0,
       maxExpense: 0,
-      currency: 'INR',
+      currency: opts?.currency || 'INR',
       detectedCurrencies: [],
       dailyTrend: [],
       pieData: [],

@@ -376,7 +376,7 @@ const HomeScreen = () => {
 
       // Chart Data Logic
       const dayStartMs = dayjs(ts).startOf('day').valueOf();
-      if (dayStartMs < cutOffMs) continue;
+      if (!Number.isFinite(dayStartMs) || dayStartMs < cutOffMs) continue;
 
       if (isInc) periodIn += amount;
       if (isExp) periodOut += amount;

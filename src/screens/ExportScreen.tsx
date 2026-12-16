@@ -140,7 +140,7 @@ const ExportScreen = () => {
     };
   }, [user?.id]);
 
-  const { entries: allEntries = [], refetch } = useEntries(resolvedUserId);
+  const { entries: allEntries = [] } = useEntries(resolvedUserId);
   const { preferences } = useFinancePreferences();
 
   // --- STATE ---
@@ -267,27 +267,8 @@ const ExportScreen = () => {
   const executeExport = async () => {
     setExporting(true);
 
-    await waitForIdle();
-
     try {
-      try {
-        const NetInfo = require('@react-native-community/netinfo');
-        const net = await NetInfo.fetch();
-        if (net.isConnected) {
-          const pullMod = await import('../sync/pullFromNeon');
-          const didPull = await Promise.race<boolean>([
-            Promise.resolve()
-              .then(() => pullMod.default())
-              .then(() => true)
-              .catch(() => false),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3500)),
-          ]);
-          if (didPull) await refetch?.();
-        }
-      } catch (e) {
-        // Continue with local data if sync fails
-      }
-
+      await waitForIdle();
       const finalData = includeNotes
         ? (targetEntries as any[])
         : (targetEntries as any[]).map(({ note, ...rest }: any) => rest);
@@ -344,7 +325,9 @@ const ExportScreen = () => {
       <View style={styles.headerContainer}>
         <ScreenHeader
           title="Export Data"
-          subtitle={rowExport ? 'All currencies · raw records' : `Reports · ${preferences.currency}`}
+          subtitle={
+            rowExport ? 'All currencies · raw records' : `Reports · ${preferences.currency}`
+          }
           showScrollHint={false}
           useSafeAreaPadding={false}
         />

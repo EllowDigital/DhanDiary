@@ -124,6 +124,7 @@ const StatsScreen = () => {
   const [activeYear, setActiveYear] = useState<number | null>(null);
   const [computing, setComputing] = useState(false);
   const [stats, setStats] = useState<any>(null);
+  const [analysisError, setAnalysisError] = useState(false);
   const { preferences } = useFinancePreferences();
   const ledgerCurrency = preferences.currency;
 
@@ -286,9 +287,11 @@ const StatsScreen = () => {
     abortControllerRef.current = controller;
 
     setComputing(true);
-    await waitForIdle();
-
+    setAnalysisError(false);
+    setStats(null);
     try {
+      await waitForIdle();
+      if (controller.signal.aborted) return;
       const result = await aggregateWithPreferSummary(
         effectiveUserId || undefined,
         rangeStart,
@@ -345,7 +348,10 @@ const StatsScreen = () => {
         ]).start();
       }
     } catch (e: any) {
-      if (e?.message !== 'Aborted') console.warn('Analysis Error:', e);
+      if (!controller.signal.aborted) {
+        setAnalysisError(true);
+        if (__DEV__) console.warn('Analysis failed:', e?.name || 'Error');
+      }
     } finally {
       if (abortControllerRef.current === controller) setComputing(false);
     }
@@ -452,7 +458,15 @@ const StatsScreen = () => {
             </View>
 
             {/* BALANCE CARD */}
-            {!stats || stats.currency !== ledgerCurrency ? (
+            {analysisError ? (
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Unable to load analytics</Text>
+                <Text style={styles.emptySubText}>Your records are safe. Try loading again.</Text>
+                <Pressable accessibilityRole="button" onPress={() => void runAnalysis()}>
+                  <Text style={{ color: colors.primary, paddingVertical: 14 }}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : !stats || stats.currency !== ledgerCurrency ? (
               <View style={[styles.card, { height: 200, justifyContent: 'center' }]}>
                 <ActivityIndicator color={colors.primary} />
               </View>
@@ -577,7 +591,10 @@ const StatsScreen = () => {
                             ? [stats.dailyTrend[0], { ...stats.dailyTrend[0], label: '' }]
                             : stats.dailyTrend
                         }
-                        width={Math.max(contentWidth - 60, stats.dailyTrend.length * 40)}
+                        width={Math.max(
+                          contentWidth - 60,
+                          Math.min(1600, stats.dailyTrend.length * 28)
+                        )}
                         currency={currencySymbol}
                       />
                     ) : (

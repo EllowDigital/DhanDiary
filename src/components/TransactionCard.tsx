@@ -17,6 +17,7 @@ import { formatDate } from '../utils/date';
 import AppCard from './AppCard';
 import { isIncome } from '../utils/transactionType';
 import { ensureCategory } from '../constants/categories';
+import { currencyOf, formatLedgerAmount } from '../utils/financePreferences';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const scale = SCREEN_WIDTH / 390;
@@ -104,7 +105,8 @@ const TransactionCardInner: React.FC<Props> = ({
             <Text
               style={[styles.amountText, { color: isIncome(item.type) ? '#2E7D32' : '#C62828' }]}
             >
-              {isIncome(item.type) ? '+' : '-'}₹{Number(item.amount).toFixed(2)}
+              {isIncome(item.type) ? '+' : '-'}
+              {formatLedgerAmount(Number(item.amount), currencyOf(item))}
             </Text>
 
             <RNText style={styles.dateText}>
@@ -171,6 +173,8 @@ const TransactionCard = React.memo(TransactionCardInner, (prev, next) => {
       if (prev.item.amount !== next.item.amount) return false;
       if (prev.item.updated_at !== next.item.updated_at) return false;
       if (prev.item.type !== next.item.type) return false;
+      if (prev.item.currency !== next.item.currency) return false;
+      if (prev.item.category !== next.item.category || prev.item.note !== next.item.note) return false;
     }
   } catch (e) {}
   // assume handlers stable (caller should memoize) — otherwise re-render

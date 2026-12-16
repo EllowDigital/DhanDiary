@@ -283,9 +283,9 @@ const EditTransactionModal = React.memo(
       if (isSubmittingRef.current) return;
 
       const clean = amount.replace(/,/g, '').trim();
-      const amt = parseFloat(clean);
+      const amt = Number(clean);
 
-      if (!clean || isNaN(amt) || amt <= 0) {
+      if (!/^\d+(?:\.\d{1,2})?$/.test(clean) || !Number.isFinite(amt) || amt <= 0) {
         Alert.alert('Invalid Amount', 'Please enter a valid number.');
         return;
       }
