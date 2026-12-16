@@ -3,7 +3,10 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-const draft = readFileSync(join(__dirname, '../docs/global-finance/sqlite-expand-draft.sql'), 'utf8');
+const draft = readFileSync(
+  join(__dirname, '../docs/global-finance/sqlite-expand-draft.sql'),
+  'utf8'
+);
 
 const fixture = () => {
   const db = new DatabaseSync(':memory:');
