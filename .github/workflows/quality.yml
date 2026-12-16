@@ -29,6 +29,15 @@ jobs:
       - name: Test additive SQLite migration on synthetic data
         run: node scripts/test-finance-migration.js
       - name: Formatting, lint and TypeScript
+        id: checks
         run: npm run check
+      - name: Diagnose failed quality checks
+        if: failure() && steps.checks.outcome == 'failure'
+        run: |
+          set +e
+          npm run lint --silent
+          npm run typecheck
+          npx prettier --write src/components/FinancePreferencesPanel.tsx src/components/ScreenHeader.tsx src/components/TransactionCard.tsx scripts/prepare-finance-release.js
+          git diff -- src/components/FinancePreferencesPanel.tsx src/components/ScreenHeader.tsx src/components/TransactionCard.tsx scripts/prepare-finance-release.js
       - name: Unit tests
         run: npm test -- --runInBand
