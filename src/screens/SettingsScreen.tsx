@@ -48,6 +48,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../context/ToastContext';
 import { colors, spacing } from '../utils/design';
 import ScreenHeader from '../components/ScreenHeader';
+import FinancePreferencesPanel from '../components/FinancePreferencesPanel';
 import { getNeonHealth } from '../api/neonClient';
 import appConfig from '../../app.json';
 import { wipeLocalData, initDB } from '../db/sqlite';
@@ -300,6 +301,10 @@ const SettingsScreen = () => {
   };
 
   const handleResetApp = () => {
+    if (!getNeonHealth().isConfigured) {
+      Alert.alert('Reset unavailable', 'Cloud sync is disabled. Local records cannot be restored.');
+      return;
+    }
     if (Platform.OS !== 'web') {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
     }
@@ -385,6 +390,8 @@ const SettingsScreen = () => {
           scrollEventThrottle={16}
         >
           <View style={{ width: contentWidth, alignSelf: 'center' }}>
+            <FinancePreferencesPanel />
+
             {/* 1. DATA & SYNC CARD */}
             <Animated.View style={getAnimStyle(1)}>
               <Text style={styles.sectionLabel}>CLOUD & DATA</Text>
@@ -396,9 +403,11 @@ const SettingsScreen = () => {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardTitle}>Sync Status</Text>
                     <Text style={styles.cardSub}>
-                      {isOnline
-                        ? 'Data is backed up automatically.'
-                        : 'Offline — changes are saved locally.'}
+                      {!getNeonHealth().isConfigured
+                        ? 'Local only — cloud backup is not configured.'
+                        : isOnline
+                          ? 'Cloud sync available.'
+                          : 'Offline — changes are saved locally.'}
                     </Text>
                   </View>
                 </View>
@@ -420,7 +429,13 @@ const SettingsScreen = () => {
                         }}
                       />
                       <Text style={styles.statValue}>
-                        {isOnline ? (isSyncing ? 'Syncing…' : 'Online') : 'Offline'}
+                        {!getNeonHealth().isConfigured
+                          ? 'Local only'
+                          : isOnline
+                            ? isSyncing
+                              ? 'Syncing…'
+                              : 'Online'
+                            : 'Offline'}
                       </Text>
                     </View>
                   </View>
@@ -433,7 +448,7 @@ const SettingsScreen = () => {
                 <TouchableOpacity
                   style={[styles.syncBtn, (!isOnline || isSyncing) && { opacity: 0.6 }]}
                   onPress={handleManualSync}
-                  disabled={isSyncing || !isOnline}
+                  disabled={isSyncing || !isOnline || !getNeonHealth().isConfigured}
                   activeOpacity={0.8}
                 >
                   {isSyncing ? (

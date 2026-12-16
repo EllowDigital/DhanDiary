@@ -28,9 +28,9 @@ import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
 import runInBackground from '../utils/background';
 import CategoryPickerModal from '../components/CategoryPickerModal';
-import CurrencyPickerModal from '../components/CurrencyPickerModal';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
 import { colors } from '../utils/design';
-import { ALLOWED_CATEGORIES, DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
+import { DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
 import ScreenHeader from '../components/ScreenHeader';
 import { isIncome, toCanonical } from '../utils/transactionType';
 import { getTransactionByLocalId, TransactionRow } from '../db/transactions';
@@ -92,7 +92,8 @@ const AddEntryScreen: React.FC = () => {
   // Use Clerk ID if available, otherwise fallback to stored session ID (offline mode)
   const effectiveUserId = user?.id || fallbackSession?.clerk_id || fallbackSession?.id;
 
-  const { addEntry, updateEntry, entries = [] } = useEntries(effectiveUserId);
+  const { addEntry, updateEntry } = useEntries(effectiveUserId);
+  const { preferences, ready: preferencesReady } = useFinancePreferences();
   const { showToast } = useToast();
 
   // Params
@@ -107,22 +108,6 @@ const AddEntryScreen: React.FC = () => {
   const [typeIndex, setTypeIndex] = useState(initialType);
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [currency, setCurrency] = useState('INR');
-  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
-  const reusableCategories = Array.from(
-    new Set<string>(
-      entries
-        .filter(
-          (entry: any) =>
-            fallbackSession?.id &&
-            (!user?.id || fallbackSession.clerk_id === user.id) &&
-            entry.user_id === fallbackSession.id &&
-            !entry.deleted_at &&
-            entry.sync_status !== 2 &&
-            isIncome(entry.type) === (typeIndex === 1)
-        )
-        .map((entry: any) => ensureCategory(entry.category))
-    )
-  );
   const [date, setDate] = useState<Date>(new Date());
   const [saving, setSaving] = useState(false);
 
@@ -300,12 +285,21 @@ const AddEntryScreen: React.FC = () => {
       setNote('');
       // If user navigated via "Add Income" button, respect that type
       setTypeIndex(isIncome(route.params?.type) ? 1 : 0);
-      setCategory(DEFAULT_CATEGORY);
-      setCurrency('INR');
+      setCategory(preferences.categories[0] || DEFAULT_CATEGORY);
+      setCurrency(preferences.currency);
       setDate(new Date());
       setSaving(false);
     }
   }, [editingParamId, route.params?.type]);
+
+  useEffect(() => {
+    if (!editingParamId && preferencesReady) {
+      setCurrency(preferences.currency);
+      setCategory((current) =>
+        preferences.categories.includes(current) ? current : preferences.categories[0]
+      );
+    }
+  }, [editingParamId, preferences, preferencesReady]);
 
   // Clear params / editing state when the screen loses focus to avoid stale edit mode
   useFocusEffect(
@@ -349,8 +343,12 @@ const AddEntryScreen: React.FC = () => {
       return;
     }
 
-    if (!editingParamId && currency !== 'INR') {
-      Alert.alert('Currency unavailable', 'New transactions currently support INR only.');
+    if (!editingParamId && !preferencesReady) {
+      Alert.alert('Preferences unavailable', 'Sign in and load your transaction preferences.');
+      return;
+    }
+    if (!editingParamId && !preferences.categories.includes(category)) {
+      Alert.alert('Choose category', 'Select a category from Settings.');
       return;
     }
     if (editingParamId && !editingLocalId) return;
@@ -480,11 +478,7 @@ const AddEntryScreen: React.FC = () => {
 
               {/* 3. DETAILS GRID */}
               <View style={styles.gridContainer}>
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.gridCard}
-                  onPress={() => setCurrencyModalVisible(true)}
-                >
+                <View style={styles.gridCard}>
                   <View style={styles.gridIconBg}>
                     <MaterialIcon name="payments" size={22} color={colors.primary || '#2563EB'} />
                   </View>
@@ -492,11 +486,10 @@ const AddEntryScreen: React.FC = () => {
                     <Text style={styles.gridLabel}>Currency</Text>
                     <Text style={styles.gridValue}>{currency}</Text>
                     <Text style={styles.gridLabel}>
-                      More currencies require upgraded balances and sync.
+                      {editingParamId ? 'Original currency' : 'Default from Settings'}
                     </Text>
                   </View>
-                  <MaterialIcon name="chevron-right" size={24} color={colors.border || '#E2E8F0'} />
-                </Pressable>
+                </View>
                 <Pressable style={styles.gridCard} onPress={() => setCategoryModalVisible(true)}>
                   <View style={styles.gridIconBg}>
                     <MaterialIcon name="category" size={22} color={colors.primary || '#2563EB'} />
@@ -550,7 +543,7 @@ const AddEntryScreen: React.FC = () => {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.chipScroll}
               >
-                {ALLOWED_CATEGORIES.map((cat) => (
+                {preferences.categories.map((cat) => (
                   <Pressable
                     key={cat}
                     style={[
@@ -580,7 +573,7 @@ const AddEntryScreen: React.FC = () => {
               title={editingLocalId ? 'Update Transaction' : 'Add Transaction'}
               onPress={handleSave}
               loading={saving}
-              disabled={saving}
+              disabled={saving || (!editingParamId && !preferencesReady)}
               icon={
                 <MaterialIcon name="check" size={22} color="white" style={{ marginRight: 8 }} />
               }
@@ -594,18 +587,12 @@ const AddEntryScreen: React.FC = () => {
       {/* --- MODALS --- */}
       <CategoryPickerModal
         visible={categoryModalVisible}
-        additionalCategories={[category, ...reusableCategories]}
+        categories={editingParamId ? [...preferences.categories, category] : preferences.categories}
         onClose={() => setCategoryModalVisible(false)}
         onSelect={(c) => {
           setCategory(c);
           setCategoryModalVisible(false);
         }}
-      />
-
-      <CurrencyPickerModal
-        visible={currencyModalVisible}
-        currency={currency}
-        onClose={() => setCurrencyModalVisible(false)}
       />
 
       {showDatePicker && (

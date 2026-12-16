@@ -25,6 +25,7 @@ import dayjs from 'dayjs';
 // --- CUSTOM IMPORTS ---
 import SimpleButtonGroup from '../components/SimpleButtonGroup';
 import CategoryPickerModal from '../components/CategoryPickerModal';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
 import { useEntries } from '../hooks/useEntries';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
@@ -163,6 +164,7 @@ const EditTransactionModal = React.memo(
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState(DEFAULT_CATEGORY);
     const [currency, setCurrency] = useState('INR');
+    const { preferences } = useFinancePreferences();
     const [note, setNote] = useState('');
     const [typeIndex, setTypeIndex] = useState(0);
     const [date, setDate] = useState<Date>(new Date());
@@ -435,7 +437,7 @@ const EditTransactionModal = React.memo(
 
         <CategoryPickerModal
           visible={showCatPicker}
-          additionalCategories={[category]}
+          categories={[...preferences.categories, category]}
           onClose={() => setShowCatPicker(false)}
           onSelect={(c) => {
             setCategory(c);
