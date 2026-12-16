@@ -3,27 +3,42 @@ import { Modal, View, StyleSheet, FlatList, TouchableOpacity, TextInput } from '
 import { Text, Button } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ALLOWED_CATEGORIES, getIconForCategory } from '../constants/categories';
+import { ALLOWED_CATEGORIES, getIconForCategory, validateCustomCategory } from '../constants/categories';
 import type { Category } from '../constants/categories';
 
 const CategoryPickerModal = ({
   visible,
   onClose,
   onSelect,
+  additionalCategories = [],
 }: {
   visible: boolean;
   onClose: () => void;
   onSelect: (c: Category) => void;
+  additionalCategories?: readonly string[];
 }) => {
   const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!visible) setSearch('');
+    if (!visible) {
+      setSearch('');
+      setError('');
+    }
   }, [visible]);
 
-  const categories = ALLOWED_CATEGORIES.filter((item) =>
+  const available = Array.from(new Set([...ALLOWED_CATEGORIES, ...additionalCategories].filter(Boolean)));
+  const categories = available.filter((item) =>
     item.toLowerCase().includes(search.trim().toLowerCase())
   );
+  const exactMatch = available.some((item) => item.toLowerCase() === search.trim().toLowerCase());
+  const createCategory = () => {
+    try {
+      onSelect(validateCustomCategory(search));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Invalid category name');
+    }
+  };
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -34,13 +49,21 @@ const CategoryPickerModal = ({
           </Text>
           <TextInput
             accessibilityLabel="Search categories"
-            placeholder="Search categories"
+            placeholder="Search or enter a custom category"
             value={search}
-            onChangeText={setSearch}
+            onChangeText={(value) => {
+              setSearch(value);
+              setError('');
+            }}
+            maxLength={80}
             style={styles.search}
             autoCorrect={false}
             returnKeyType="search"
           />
+          {!!search.trim() && !exactMatch && (
+            <Button title={`Use custom category: ${search.trim()}`} type="outline" onPress={createCategory} />
+          )}
+          {!!error && <Text style={styles.error}>{error}</Text>}
           <FlatList
             data={categories}
             keyExtractor={(item) => item}
@@ -99,6 +122,7 @@ const styles = StyleSheet.create({
   },
   itemLabel: { marginLeft: 12, flex: 1 },
   empty: { textAlign: 'center', paddingVertical: 20 },
+  error: { color: '#B91C1C', paddingVertical: 8 },
 });
 
 export default CategoryPickerModal;

@@ -512,7 +512,6 @@ export const syncBothWays = async (options?: { force?: boolean; source?: 'manual
     try {
       const h = getNeonHealth();
       if (!h.isConfigured) {
-        if (__DEV__) console.warn('[sync] cloud sync not configured (missing NEON_URL)');
         return { ok: false, reason: 'not_configured' } satisfies SyncResult;
       }
     } catch (e) {}

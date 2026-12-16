@@ -319,7 +319,7 @@ export const useEntries = (userId?: string | null) => {
             r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
           ),
           updated_at: normalizeUpdatedAt(r.updated_at),
-          currency: 'INR',
+          currency: r.currency || 'INR',
           sync_status: Number(r.sync_status ?? 0),
           need_sync: Number(r.need_sync ?? 0),
           deleted_at: r.deleted_at ?? null,
@@ -413,6 +413,10 @@ export const useEntries = (userId?: string | null) => {
       > & { local_id?: string }
     ) => {
       const sid = await resolveUserId(userId);
+      if (!sid) throw new Error('No active local account');
+      if (entry.currency && entry.currency !== 'INR') {
+        throw new Error('New transactions currently support INR only');
+      }
       const now = new Date().toISOString();
 
       const created = normalizeDate((entry as any).date || (entry as any).created_at, now);
@@ -425,6 +429,7 @@ export const useEntries = (userId?: string | null) => {
         type: toCanonical((entry as any).type),
         amount: Number((entry as any).amount) || 0,
         category: ensureCategory(entry.category),
+        currency: 'INR',
         note: entry.note || null,
         date: created,
         sync_status: 0, // Pending sync
@@ -485,6 +490,7 @@ export const useEntries = (userId?: string | null) => {
         updates.date !== undefined ? normalizeDate(updates.date, null as any) : undefined;
 
       const sid = await resolveUserId(userId);
+      if (!sid) throw new Error('No active local account');
       // Build update payload for sqlite
       const payload: Partial<TransactionRow> = {
         id: local_id,

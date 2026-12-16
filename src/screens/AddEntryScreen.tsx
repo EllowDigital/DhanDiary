@@ -28,6 +28,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
 import runInBackground from '../utils/background';
 import CategoryPickerModal from '../components/CategoryPickerModal';
+import CurrencyPickerModal from '../components/CurrencyPickerModal';
 import { colors } from '../utils/design';
 import { ALLOWED_CATEGORIES, DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
 import ScreenHeader from '../components/ScreenHeader';
@@ -91,7 +92,7 @@ const AddEntryScreen: React.FC = () => {
   // Use Clerk ID if available, otherwise fallback to stored session ID (offline mode)
   const effectiveUserId = user?.id || fallbackSession?.clerk_id || fallbackSession?.id;
 
-  const { addEntry, updateEntry } = useEntries(effectiveUserId);
+  const { addEntry, updateEntry, entries = [] } = useEntries(effectiveUserId);
   const { showToast } = useToast();
 
   // Params
@@ -105,6 +106,22 @@ const AddEntryScreen: React.FC = () => {
   const [note, setNote] = useState('');
   const [typeIndex, setTypeIndex] = useState(initialType);
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
+  const [currency, setCurrency] = useState('INR');
+  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
+  const reusableCategories = Array.from(
+    new Set<string>(
+      entries
+        .filter((entry: any) =>
+          fallbackSession?.id &&
+          (!user?.id || fallbackSession.clerk_id === user.id) &&
+          entry.user_id === fallbackSession.id &&
+          !entry.deleted_at &&
+          entry.sync_status !== 2 &&
+          isIncome(entry.type) === (typeIndex === 1)
+        )
+        .map((entry: any) => ensureCategory(entry.category))
+    )
+  );
   const [date, setDate] = useState<Date>(new Date());
   const [saving, setSaving] = useState(false);
 
@@ -203,6 +220,7 @@ const AddEntryScreen: React.FC = () => {
             setNote(row.note ?? '');
             setTypeIndex(isIncome(row.type) ? 1 : 0);
             setCategory(ensureCategory(row.category));
+            setCurrency(row.currency || 'INR');
             const d = row.date || row.created_at;
             setDate(parseToDate(d));
             setEditingLocalId(String(row.id));
@@ -233,6 +251,7 @@ const AddEntryScreen: React.FC = () => {
                     setNote(row.note ?? '');
                     setTypeIndex(isIncome(row.type) ? 1 : 0);
                     setCategory(ensureCategory(row.category));
+                    setCurrency(row.currency || 'INR');
                     const d = row.date || row.created_at;
                     setDate(parseToDate(d));
                     setEditingLocalId(String(row.id));
@@ -255,6 +274,7 @@ const AddEntryScreen: React.FC = () => {
         setNote(row.note ?? '');
         setTypeIndex(isIncome(row.type) ? 1 : 0);
         setCategory(ensureCategory(row.category));
+        setCurrency(row.currency || 'INR');
 
         const d = row.date || row.created_at;
         setDate(parseToDate(d));
@@ -280,6 +300,7 @@ const AddEntryScreen: React.FC = () => {
       // If user navigated via "Add Income" button, respect that type
       setTypeIndex(isIncome(route.params?.type) ? 1 : 0);
       setCategory(DEFAULT_CATEGORY);
+      setCurrency('INR');
       setDate(new Date());
       setSaving(false);
     }
@@ -315,19 +336,25 @@ const AddEntryScreen: React.FC = () => {
 
     // Clean Amount Input (remove commas, spaces)
     const cleanAmount = amount.replace(/,/g, '').trim();
-    const parsedAmount = parseFloat(cleanAmount);
+    const parsedAmount = Number(cleanAmount);
 
-    if (!cleanAmount || isNaN(parsedAmount) || parsedAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than 0.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(cleanAmount) || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !Number.isSafeInteger(Math.round(parsedAmount * 100))) {
+      Alert.alert('Invalid Amount', 'Enter a positive amount with up to two decimal places.');
       return;
     }
+
+    if (!editingParamId && currency !== 'INR') {
+      Alert.alert('Currency unavailable', 'New transactions currently support INR only.');
+      return;
+    }
+    if (editingParamId && !editingLocalId) return;
 
     const payload = {
       amount: parsedAmount,
       type: toCanonical(activeType.value),
       category: ensureCategory(category),
       note: note.trim(),
-      currency: 'INR',
+      ...(!editingLocalId ? { currency } : {}),
       date: date.toISOString(),
     };
 
@@ -431,7 +458,7 @@ const AddEntryScreen: React.FC = () => {
                 <Text style={[styles.inputLabel, { color: activeType.color }]}>AMOUNT</Text>
                 <View style={styles.amountInputRow}>
                   <Animated.Text style={[styles.currencySymbol, { color: themeColor }]}>
-                    ₹
+                    {currency}
                   </Animated.Text>
                   <TextInput
                     value={amount}
@@ -447,6 +474,21 @@ const AddEntryScreen: React.FC = () => {
 
               {/* 3. DETAILS GRID */}
               <View style={styles.gridContainer}>
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.gridCard}
+                  onPress={() => setCurrencyModalVisible(true)}
+                >
+                  <View style={styles.gridIconBg}>
+                    <MaterialIcon name="payments" size={22} color={colors.primary || '#2563EB'} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.gridLabel}>Currency</Text>
+                    <Text style={styles.gridValue}>{currency}</Text>
+                    <Text style={styles.gridLabel}>More currencies require upgraded balances and sync.</Text>
+                  </View>
+                  <MaterialIcon name="chevron-right" size={24} color={colors.border || '#E2E8F0'} />
+                </Pressable>
                 <Pressable style={styles.gridCard} onPress={() => setCategoryModalVisible(true)}>
                   <View style={styles.gridIconBg}>
                     <MaterialIcon name="category" size={22} color={colors.primary || '#2563EB'} />
@@ -544,11 +586,18 @@ const AddEntryScreen: React.FC = () => {
       {/* --- MODALS --- */}
       <CategoryPickerModal
         visible={categoryModalVisible}
+        additionalCategories={[category, ...reusableCategories]}
         onClose={() => setCategoryModalVisible(false)}
         onSelect={(c) => {
           setCategory(c);
           setCategoryModalVisible(false);
         }}
+      />
+
+      <CurrencyPickerModal
+        visible={currencyModalVisible}
+        currency={currency}
+        onClose={() => setCurrencyModalVisible(false)}
       />
 
       {showDatePicker && (
@@ -611,8 +660,8 @@ const styles = StyleSheet.create({
   },
   inputLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginBottom: 8, opacity: 0.8 },
   amountInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  currencySymbol: { fontSize: 32, fontWeight: '700', marginRight: 4 },
-  amountInput: { fontSize: 42, fontWeight: '800', minWidth: 100, textAlign: 'center', padding: 0 },
+  currencySymbol: { fontSize: 22, fontWeight: '700', marginRight: 8 },
+  amountInput: { fontSize: 36, fontWeight: '800', flex: 1, minWidth: 0, textAlign: 'center', padding: 0 },
 
   /* GRID */
   gridContainer: { gap: 12, marginBottom: 24 },

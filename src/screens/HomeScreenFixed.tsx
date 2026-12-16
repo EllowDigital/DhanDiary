@@ -341,7 +341,7 @@ const HomeScreen = () => {
     const wavePoints =
       period === 'week' ? new Array(7).fill(0) : new Array(dayjs().daysInMonth()).fill(0);
     const DAY_MS = 24 * 60 * 60 * 1000;
-    const catMap: Record<string, number> = {};
+    const catMap: Record<string, number> = Object.create(null);
 
     let totalInAll = 0;
     let totalOutAll = 0;

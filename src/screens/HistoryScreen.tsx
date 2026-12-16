@@ -47,6 +47,7 @@ interface TransactionEntry {
   local_id: string;
   amount: number | string;
   category: string;
+  currency?: string;
   type: 'in' | 'out';
   note?: string;
   date?: string | number | Date;
@@ -138,7 +139,7 @@ const SwipeableHistoryItem = React.memo(
               </View>
 
               <Text style={[styles.compactAmount, { color }]}>
-                {isInc ? '+' : '-'}₹{amountStr}
+                {isInc ? '+' : '-'}{item.currency || 'INR'} {amountStr}
               </Text>
             </View>
             <View style={styles.compactSubRow}>
@@ -160,6 +161,7 @@ const EditTransactionModal = React.memo(
     const insets = useSafeAreaInsets();
     const [amount, setAmount] = useState('');
     const [category, setCategory] = useState(DEFAULT_CATEGORY);
+    const [currency, setCurrency] = useState('INR');
     const [note, setNote] = useState('');
     const [typeIndex, setTypeIndex] = useState(0);
     const [date, setDate] = useState<Date>(new Date());
@@ -201,6 +203,7 @@ const EditTransactionModal = React.memo(
             if (cancelled) return;
             setAmount(String(row.amount ?? ''));
             setCategory(ensureCategory(row.category));
+            setCurrency(row.currency || 'INR');
             setNote(row.note || '');
             setTypeIndex(isIncome(row.type) ? 1 : 0);
 
@@ -341,7 +344,7 @@ const EditTransactionModal = React.memo(
                   />
 
                   <Input
-                    label="Amount"
+                    label={`Amount (${currency})`}
                     value={amount}
                     onChangeText={setAmount}
                     keyboardType="numeric"
@@ -349,7 +352,6 @@ const EditTransactionModal = React.memo(
                     inputStyle={{ color: colors.text }}
                     placeholderTextColor={colors.muted}
                     selectionColor={colors.primary}
-                    leftIcon={<MaterialIcon name="currency-rupee" size={16} color={colors.muted} />}
                     renderErrorMessage={false}
                   />
 
@@ -432,6 +434,7 @@ const EditTransactionModal = React.memo(
 
         <CategoryPickerModal
           visible={showCatPicker}
+          additionalCategories={[category]}
           onClose={() => setShowCatPicker(false)}
           onSelect={(c) => {
             setCategory(c);

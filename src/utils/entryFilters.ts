@@ -81,7 +81,7 @@ export const summarizeEntries = (entries: LocalEntry[]): EntrySummary => {
 
   let total = 0;
   let lastTimestamp = 0;
-  const categoryTotals: Record<string, number> = {};
+  const categoryTotals: Record<string, number> = Object.create(null);
 
   entries.forEach((entry) => {
     const amount = Number(entry.amount) || 0;

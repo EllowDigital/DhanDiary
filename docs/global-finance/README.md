@@ -74,3 +74,13 @@ post-backup transactions. Do not blindly restore over a live database.
 No live Neon schema inspection, backup, migration, production-data reconciliation, or
 end-to-end device testing has been performed by the phase 1 commit. The full feature set is
 not release-ready.
+
+## Transaction UI follow-up
+
+Custom labels can now be entered in the transaction category picker and are saved as existing
+transaction category text, not as independent catalog records. Previously used categories are
+suggested on Add Entry when the local owner matches the session. This does not implement catalog
+rename, archival or cloud synchronization. New writes remain INR-only; the currency panel explains
+that limitation, and editing an existing transaction does not overwrite its currency. Cloud sync
+fails closed in the mobile client instead of reading a database URL. An authenticated API is still
+required; do not enable direct Neon access. No database migration is needed for custom labels.
