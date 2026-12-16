@@ -260,7 +260,7 @@ const HomeScreen = () => {
   const { user } = useAuth();
   const [fallbackSession, setFallbackSession] = useState<any>(null);
 
-  const { entries, isLoading, refetch } = useEntries(user?.id);
+  const { entries, isLoading, isRefetching, refetch } = useEntries(user?.id);
   const showLoading = useDelayedLoading(Boolean(isLoading), 300);
 
   const { width: screenWidth } = useWindowDimensions();
@@ -643,8 +643,10 @@ const HomeScreen = () => {
           ListHeaderComponent={header}
           refreshControl={
             <RefreshControl
-              refreshing={Boolean(isLoading)}
-              onRefresh={refetch}
+              refreshing={Boolean(isLoading || isRefetching)}
+              onRefresh={async () => {
+                await refetch();
+              }}
               tintColor={COLORS.primary}
             />
           }

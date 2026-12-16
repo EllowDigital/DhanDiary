@@ -295,6 +295,7 @@ export const useEntries = (userId?: string | null) => {
   const {
     data: entries,
     isLoading,
+    isRefetching,
     refetch,
   } = useQuery<LocalEntry[], Error>({
     queryKey: ['entries', resolvedId],
@@ -592,6 +593,7 @@ export const useEntries = (userId?: string | null) => {
   return {
     entries: entries as LocalEntry[] | undefined,
     isLoading,
+    isRefetching,
     addEntry: addEntryMutation.mutateAsync,
     updateEntry: updateEntryMutation.mutateAsync,
     deleteEntry: deleteEntryMutation.mutateAsync,

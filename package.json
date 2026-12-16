@@ -1,6 +1,6 @@
 {
   "name": "dhandiary",
-  "version": "2.5.2",
+  "version": "2.5.4",
   "main": "index.ts",
   "private": true,
   "engines": {
@@ -10,7 +10,8 @@
     "/* --- Lifecycle Scripts --- */": "",
     "postinstall": "node ./scripts/postinstall-fixes.js",
     "postprebuild": "node ./scripts/postprebuild-fixes.js",
-    "check": "npm run format:check && npm run lint --silent && npm run typecheck",
+    "check": "npm run check:version && npm run format:check && npm run lint --silent && npm run typecheck",
+    "check:version": "node ./scripts/check-app-version.js",
     "/* --- Development Scripts --- */": "",
     "start": "expo start",
     "android": "expo run:android",

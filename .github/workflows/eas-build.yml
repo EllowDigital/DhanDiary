@@ -26,6 +26,9 @@ jobs:
           node-version: '24.x'
           cache: npm
 
+      - name: Verify release version
+        run: npm run check:version
+
       - name: Verify APK-only build profile
         run: |
           node -e "const p = require('./eas.json').build.production; if (!p || p.android?.buildType !== 'apk' || p.android?.gradleCommand || p.gradleCommand || p.extends) { console.error('Production must explicitly build an Android APK without a custom Gradle command or inherited profile.'); process.exit(1); }"
@@ -47,4 +50,4 @@ jobs:
           eas build --platform android --profile production --non-interactive
 
       - name: Done message
-        run: echo "APK build completed successfully. Visit https://expo.dev/accounts/devsarwan/projects/DhanDiary/builds to download it."
+        run: echo "APK build completed successfully. Visit https://expo.dev/accounts/ellowdigital/projects/dhandiary/builds to download it."
