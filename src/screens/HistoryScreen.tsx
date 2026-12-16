@@ -139,7 +139,8 @@ const SwipeableHistoryItem = React.memo(
               </View>
 
               <Text style={[styles.compactAmount, { color }]}>
-                {isInc ? '+' : '-'}{item.currency || 'INR'} {amountStr}
+                {isInc ? '+' : '-'}
+                {item.currency || 'INR'} {amountStr}
               </Text>
             </View>
             <View style={styles.compactSubRow}>

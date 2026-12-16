@@ -111,13 +111,14 @@ const AddEntryScreen: React.FC = () => {
   const reusableCategories = Array.from(
     new Set<string>(
       entries
-        .filter((entry: any) =>
-          fallbackSession?.id &&
-          (!user?.id || fallbackSession.clerk_id === user.id) &&
-          entry.user_id === fallbackSession.id &&
-          !entry.deleted_at &&
-          entry.sync_status !== 2 &&
-          isIncome(entry.type) === (typeIndex === 1)
+        .filter(
+          (entry: any) =>
+            fallbackSession?.id &&
+            (!user?.id || fallbackSession.clerk_id === user.id) &&
+            entry.user_id === fallbackSession.id &&
+            !entry.deleted_at &&
+            entry.sync_status !== 2 &&
+            isIncome(entry.type) === (typeIndex === 1)
         )
         .map((entry: any) => ensureCategory(entry.category))
     )
@@ -338,7 +339,12 @@ const AddEntryScreen: React.FC = () => {
     const cleanAmount = amount.replace(/,/g, '').trim();
     const parsedAmount = Number(cleanAmount);
 
-    if (!/^\d+(?:\.\d{1,2})?$/.test(cleanAmount) || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !Number.isSafeInteger(Math.round(parsedAmount * 100))) {
+    if (
+      !/^\d+(?:\.\d{1,2})?$/.test(cleanAmount) ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      !Number.isSafeInteger(Math.round(parsedAmount * 100))
+    ) {
       Alert.alert('Invalid Amount', 'Enter a positive amount with up to two decimal places.');
       return;
     }
@@ -485,7 +491,9 @@ const AddEntryScreen: React.FC = () => {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.gridLabel}>Currency</Text>
                     <Text style={styles.gridValue}>{currency}</Text>
-                    <Text style={styles.gridLabel}>More currencies require upgraded balances and sync.</Text>
+                    <Text style={styles.gridLabel}>
+                      More currencies require upgraded balances and sync.
+                    </Text>
                   </View>
                   <MaterialIcon name="chevron-right" size={24} color={colors.border || '#E2E8F0'} />
                 </Pressable>
@@ -661,7 +669,14 @@ const styles = StyleSheet.create({
   inputLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginBottom: 8, opacity: 0.8 },
   amountInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   currencySymbol: { fontSize: 22, fontWeight: '700', marginRight: 8 },
-  amountInput: { fontSize: 36, fontWeight: '800', flex: 1, minWidth: 0, textAlign: 'center', padding: 0 },
+  amountInput: {
+    fontSize: 36,
+    fontWeight: '800',
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'center',
+    padding: 0,
+  },
 
   /* GRID */
   gridContainer: { gap: 12, marginBottom: 24 },

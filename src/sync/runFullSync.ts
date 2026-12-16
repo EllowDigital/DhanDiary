@@ -27,7 +27,10 @@ const isJest = typeof process !== 'undefined' && !!process.env?.JEST_WORKER_ID;
  * - This function is safe to call manually and from background schedulers.
  */
 export type RunFullSyncResult =
-  | { status: 'skipped'; reason: 'already_running' | 'throttled' | 'no_session' | 'cancelled' | 'not_configured' }
+  | {
+      status: 'skipped';
+      reason: 'already_running' | 'throttled' | 'no_session' | 'cancelled' | 'not_configured';
+    }
   | {
       status: 'ran';
       pushed?: any;

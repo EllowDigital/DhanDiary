@@ -26,7 +26,11 @@ export const ensureCategory = (value?: string | null): Category => {
 
 export const validateCustomCategory = (value: string): string => {
   const name = value.trim();
-  if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) {
+  const hasControl = Array.from(name).some((char) => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
+  if (!name || name.length > 80 || hasControl) {
     throw new Error('Enter a category name of 1–80 characters without control characters.');
   }
   return ensureCategory(name);

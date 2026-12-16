@@ -3,7 +3,11 @@ import { Modal, View, StyleSheet, FlatList, TouchableOpacity, TextInput } from '
 import { Text, Button } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ALLOWED_CATEGORIES, getIconForCategory, validateCustomCategory } from '../constants/categories';
+import {
+  ALLOWED_CATEGORIES,
+  getIconForCategory,
+  validateCustomCategory,
+} from '../constants/categories';
 import type { Category } from '../constants/categories';
 
 const CategoryPickerModal = ({
@@ -27,7 +31,9 @@ const CategoryPickerModal = ({
     }
   }, [visible]);
 
-  const available = Array.from(new Set([...ALLOWED_CATEGORIES, ...additionalCategories].filter(Boolean)));
+  const available = Array.from(
+    new Set([...ALLOWED_CATEGORIES, ...additionalCategories].filter(Boolean))
+  );
   const categories = available.filter((item) =>
     item.toLowerCase().includes(search.trim().toLowerCase())
   );
@@ -61,7 +67,11 @@ const CategoryPickerModal = ({
             returnKeyType="search"
           />
           {!!search.trim() && !exactMatch && (
-            <Button title={`Use custom category: ${search.trim()}`} type="outline" onPress={createCategory} />
+            <Button
+              title={`Use custom category: ${search.trim()}`}
+              type="outline"
+              onPress={createCategory}
+            />
           )}
           {!!error && <Text style={styles.error}>{error}</Text>}
           <FlatList
