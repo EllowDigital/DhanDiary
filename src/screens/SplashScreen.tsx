@@ -246,7 +246,7 @@ const SplashScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
 
       {/* --- 1. BACKGROUND LAYER --- */}
       <View style={StyleSheet.absoluteFill}>

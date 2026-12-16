@@ -1,3 +1,4 @@
+import { waitForIdle } from '../utils/background';
 import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -7,7 +8,6 @@ import {
   Alert,
   Platform,
   LayoutAnimation,
-  InteractionManager,
   PixelRatio,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -223,7 +223,7 @@ const ExportScreen = () => {
   const handleModeChange = useCallback((label: FilterLabel) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
 
-    let newMode: InternalMode = 'Month';
+    let newMode: InternalMode;
     if (label === 'Daily') newMode = 'Day';
     else if (label === 'Weekly') newMode = 'Week';
     else if (label === 'Monthly') newMode = 'Month';
@@ -259,7 +259,7 @@ const ExportScreen = () => {
   const executeExport = async () => {
     setExporting(true);
 
-    await new Promise<void>((resolve) => InteractionManager.runAfterInteractions(() => resolve()));
+    await waitForIdle();
 
     try {
       try {

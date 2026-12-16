@@ -275,7 +275,7 @@ const OnboardingScreen = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom'] as any}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F9FAFB'} />
+      <StatusBar barStyle="dark-content" />
 
       <View style={styles.header}>
         <TouchableOpacity

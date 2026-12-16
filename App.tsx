@@ -8,10 +8,11 @@ import {
   AppState,
   AppStateStatus,
   Platform,
-  InteractionManager,
   StyleSheet,
 } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { runWhenIdle } from './src/utils/background';
 import navigationRef, { resetRoot } from './src/utils/rootNavigation';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -153,7 +154,7 @@ const AppContent = () => {
   const BIOMETRIC_UNLOCK_KEY_PREFIX = 'BIOMETRIC_LAST_UNLOCK:';
   const [bioState, setBioState] = React.useState(() => getBiometricSessionState());
   const backgroundAtRef = React.useRef<number>(0);
-  const appStateRef = React.useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = React.useRef(AppState.currentState ?? 'unknown');
   const lastUnlockPersistedRef = React.useRef<number>(0);
 
   useEffect(() => {
@@ -452,7 +453,7 @@ const AppContent = () => {
 
   // Background OTA updates: fetch quietly using the Unified Manager
   useEffect(() => {
-    InteractionManager.runAfterInteractions(() => {
+    runWhenIdle(() => {
       UpdateManager.checkForUpdateBackground().catch(() => {});
     });
   }, [biometricLocked]);
@@ -771,16 +772,18 @@ function AppWithDb() {
 
   // 3. Ready State - NavigationContainer lives HERE
   return (
-    <SafeAreaProvider>
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>
-          {/* FIX: NavigationContainer wraps AppContent, providing context to hooks inside AppContent */}
-          <NavigationContainer ref={navigationRef}>
-            <AppContent />
-          </NavigationContainer>
-        </ToastProvider>
-      </QueryClientProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            {/* FIX: NavigationContainer wraps AppContent, providing context to hooks inside AppContent */}
+            <NavigationContainer ref={navigationRef}>
+              <AppContent />
+            </NavigationContainer>
+          </ToastProvider>
+        </QueryClientProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

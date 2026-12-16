@@ -8,13 +8,6 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    },
-    "jsEngine": "hermes",
-    "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "com.ellowdigital.dhandiary",
       "buildNumber": "252",
@@ -46,6 +39,14 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
       "expo-sqlite",
       "expo-updates",
       "expo-web-browser",
@@ -61,12 +62,7 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 24,
-            "enableHermes": true,
-            "abiFilters": ["arm64-v8a"],
-            "ndk": {
-              "debugSymbolLevel": "NONE"
-            }
+            "minSdkVersion": 24
           }
         }
       ]

@@ -501,7 +501,7 @@ const AccountManagementScreen = () => {
   if (isOnline === false) {
     return (
       <View style={styles.mainContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+        <StatusBar barStyle="dark-content" />
         <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
           <ScreenHeader
             title="Account"
@@ -594,7 +594,7 @@ const AccountManagementScreen = () => {
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScreenHeader
           title="Account"

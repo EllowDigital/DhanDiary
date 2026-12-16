@@ -22,7 +22,7 @@ export type AuthFieldProps = TextInputProps & {
 /**
  * Shared text input used on auth screens so touch targets stay large and consistent.
  */
-const AuthField = forwardRef<TextInput, AuthFieldProps>(
+const AuthField = forwardRef<React.ComponentRef<typeof TextInput>, AuthFieldProps>(
   ({ icon, error, rightAccessory, containerStyle, inputStyle, ...rest }, ref) => {
     return (
       <View style={[styles.wrapper, containerStyle]}>

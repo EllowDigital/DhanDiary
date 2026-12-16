@@ -1,19 +1,9 @@
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
-import * as XLSXBase from 'xlsx';
+import * as XLSX from 'xlsx-js-style';
 import { formatDate } from './date';
 import { isIncome } from './transactionType';
-
-// Prefer a style-capable SheetJS build when available.
-// If not installed, we fall back to the existing `xlsx` dependency.
-const XLSX: any = (() => {
-  try {
-    return require('xlsx-js-style');
-  } catch (e) {
-    return XLSXBase as any;
-  }
-})();
 
 // --- Types ---
 type Format = 'pdf' | 'excel' | 'json' | 'csv';
@@ -129,7 +119,7 @@ const getWritablePath = async (filename: string): Promise<string> => {
     const dir = uri.substring(0, uri.lastIndexOf('/') + 1);
     return `${dir}${filename}`;
   } catch (e) {
-    throw new Error('Could not determine a writable directory path.');
+    throw new Error('Could not determine a writable directory path.', { cause: e });
   }
 };
 

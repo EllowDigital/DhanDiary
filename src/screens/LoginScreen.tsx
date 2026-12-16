@@ -1,3 +1,4 @@
+import { waitForIdle } from '../utils/background';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -15,7 +16,6 @@ import {
   useWindowDimensions,
   Animated,
   Easing,
-  InteractionManager,
   Keyboard,
   DevSettings,
 } from 'react-native';
@@ -32,7 +32,7 @@ import Constants from 'expo-constants';
 
 // --- CUSTOM IMPORTS ---
 // Ensure these paths match your project structure
-import { syncClerkUserToNeon } from '../services/clerkUserSync';
+import { type BridgeUser, syncClerkUserToNeon } from '../services/clerkUserSync';
 import { saveSession, getSession } from '../db/session';
 import { warmNeonConnection } from '../services/auth';
 import { colors } from '../utils/design';
@@ -309,7 +309,7 @@ const LoginScreen = () => {
     userName?: string | null,
     userImageUrl?: string | null
   ) => {
-    let bridged = null as any;
+    let bridged: BridgeUser | null;
     try {
       bridged = await syncClerkUserToNeon({
         id: userId,
@@ -516,9 +516,7 @@ const LoginScreen = () => {
       // On Android, launching the Custom Tab while the Activity is transitioning
       // can fail with "current activity is no longer available".
       if (Platform.OS === 'android') {
-        await new Promise<void>((resolve) =>
-          InteractionManager.runAfterInteractions(() => resolve())
-        );
+        await waitForIdle();
         if (!isActiveRef.current) {
           setLoading(false);
           return;
@@ -704,7 +702,7 @@ const LoginScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
 
       <LinearGradient
         colors={['#E0F2FE', '#F0F9FF', '#FFFFFF']}
@@ -1189,7 +1187,7 @@ const styles = StyleSheet.create({
   linkText: { color: '#2563EB', fontWeight: '700', fontSize: 14 },
 
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(255,255,255,0.95)',
     justifyContent: 'center',
     alignItems: 'center',

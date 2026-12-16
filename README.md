@@ -42,7 +42,7 @@ DhanDiary brings personal income and expense tracking, transaction history and s
 
 ## Quick start
 
-Requires Node.js 20.19.4+, npm and an Expo-compatible development environment. Some native modules require a development build rather than Expo Go. The merged Expo SDK 58 dependency update needs coordinated native dependency validation; do not assume the current native build is compatible.
+Use Node.js 24 LTS (24.3 or later), npm and an Expo SDK 58 development environment. Some native modules require a development build. Rebuild the native app after dependency upgrades and test on devices before release.
 
 ```bash
 git clone https://github.com/EllowDigital/DhanDiary.git

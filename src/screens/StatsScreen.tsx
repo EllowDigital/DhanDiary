@@ -1,3 +1,4 @@
+import { waitForIdle } from '../utils/background';
 import React, { useEffect, useMemo, useRef, useState, useCallback, memo } from 'react';
 import {
   View,
@@ -9,7 +10,6 @@ import {
   Pressable,
   StatusBar,
   useWindowDimensions,
-  InteractionManager,
   PixelRatio,
   Platform,
 } from 'react-native';
@@ -300,7 +300,7 @@ const StatsScreen = () => {
     abortControllerRef.current = controller;
 
     setComputing(true);
-    await new Promise((r) => InteractionManager.runAfterInteractions(() => r(null)));
+    await waitForIdle();
 
     try {
       const result = await aggregateWithPreferSummary(
@@ -377,7 +377,7 @@ const StatsScreen = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" />
 
       <View style={[styles.headerWrapper, containerStyle]}>
         <ScreenHeader

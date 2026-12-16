@@ -629,7 +629,7 @@ const HomeScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
+      <StatusBar barStyle="dark-content" />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         {showLoading && entriesCount === 0 && (
           <View style={styles.loadingOverlay}>
@@ -668,7 +668,7 @@ const HomeScreen = () => {
                   </>
                 )}
               </View>
-            ) : null
+            ) : undefined
           }
         />
       </SafeAreaView>
@@ -681,7 +681,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
   safeArea: { flex: 1 },
   loadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 99,
     alignItems: 'center',
     paddingTop: 200,

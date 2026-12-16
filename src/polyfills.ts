@@ -1,13 +1,8 @@
 /* eslint-disable no-undef */
 import 'react-native-get-random-values';
 
-// Polyfill TextEncoder/TextDecoder for NeonDB (SCRAM-SASL auth)
-// We use require to ensure it executes immediately when this module is imported
-const TextEncodingPolyfill = require('text-encoding');
-Object.assign(global, {
-  TextEncoder: TextEncodingPolyfill.TextEncoder,
-  TextDecoder: TextEncodingPolyfill.TextDecoder,
-});
+// Fill missing UTF-8 codecs for Neon without replacing native implementations.
+import 'fast-text-encoding';
 
 // Polyfill Buffer if needed (standard in Expo but good to be safe for some libs)
 if (typeof Buffer === 'undefined') {
