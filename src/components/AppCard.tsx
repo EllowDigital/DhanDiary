@@ -40,6 +40,8 @@ const AppCard: React.FC<AppCardProps> = ({
   if (onPress) {
     return (
       <Pressable
+        accessibilityRole="button"
+        disabled={disabled}
         onPress={disabled ? undefined : onPress}
         style={({ pressed }) => [containerStyle, pressed && !disabled && styles.pressed]}
         {...(rest as any)}
@@ -60,7 +62,7 @@ const AppCard: React.FC<AppCardProps> = ({
 const styles = StyleSheet.create({
   card: {
     padding: 16,
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: colors.cardBg,
     marginVertical: 6,
   },
@@ -68,11 +70,11 @@ const styles = StyleSheet.create({
   // --- Variants ---
   elevated: {
     // Android
-    elevation: 4,
+    elevation: 2,
     // iOS Soft Shadow
     shadowColor: colors.shadow,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.04,
     shadowRadius: 12,
   },
   outlined: {

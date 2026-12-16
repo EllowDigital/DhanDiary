@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { View, StyleSheet, PixelRatio, Dimensions } from 'react-native';
+import { View, StyleSheet, PixelRatio, useWindowDimensions } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import { Text } from '@rneui/themed';
 import { colors } from '../../utils/design';
@@ -35,11 +35,11 @@ const formatValue = (val: number, currency: string = 'INR') => {
   }
 
   if (abs >= 1000) return `${(val / 1000).toFixed(0)}k`;
-  return String(Math.round(val));
+  return Number(val.toFixed(2)).toString();
 };
 
 const DailyTrendChart = ({ data, height = 220, width, currency = 'INR' }: Props) => {
-  const screenWidth = Dimensions.get('window').width;
+  const { width: screenWidth } = useWindowDimensions();
   const chartWidth = width || screenWidth - 32;
 
   // 1. Prepare Data for Chart Kit
@@ -61,7 +61,7 @@ const DailyTrendChart = ({ data, height = 220, width, currency = 'INR' }: Props)
       return i % step === 0 ? raw : '';
     });
 
-    const values = data.map((d) => d.value);
+    const values = data.map((d) => (Number.isFinite(d.value) ? d.value : 0));
 
     return {
       labels,
@@ -111,7 +111,7 @@ const DailyTrendChart = ({ data, height = 220, width, currency = 'INR' }: Props)
           backgroundColor: '#ffffff',
           backgroundGradientFrom: '#ffffff',
           backgroundGradientTo: '#ffffff',
-          decimalPlaces: 0,
+          decimalPlaces: 2,
           color: (opacity = 1) => `rgba(71, 85, 105, ${opacity})`, // Slate color
           labelColor: (opacity = 1) => `rgba(100, 116, 139, ${opacity})`,
           style: { borderRadius: 16 },

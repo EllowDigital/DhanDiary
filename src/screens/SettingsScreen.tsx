@@ -428,11 +428,13 @@ const SettingsScreen = () => {
                           width: 8,
                           height: 8,
                           borderRadius: 4,
-                          backgroundColor: isOnline
-                            ? isSyncing
-                              ? '#F59E0B'
-                              : '#22C55E'
-                            : colors.accentRed || '#EF4444',
+                          backgroundColor: !getNeonHealth().isConfigured
+                            ? '#64748B'
+                            : isOnline
+                              ? isSyncing
+                                ? '#F59E0B'
+                                : '#22C55E'
+                              : colors.accentRed || '#EF4444',
                         }}
                       />
                       <Text style={styles.statValue}>

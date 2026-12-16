@@ -90,18 +90,18 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({
 
   // --- ANIMATIONS ---
   // Lift effect on scroll: Background opacity + Shadow ONLY (No Border Line)
+  const isScrolled = scrollOffset > 10;
   const headerAnimatedStyle = useAnimatedStyle(() => {
-    const isScrolled = scrollOffset > 10;
 
     return {
       backgroundColor: themeColors.background || '#F8FAFC',
       // Removed borderBottomWidth/Color to fix the "black line" issue
       // Elevation / Shadow only appears when scrolled for depth
-      shadowOpacity: withTiming(isScrolled ? 0.08 : 0, { duration: 300 }),
-      elevation: withTiming(isScrolled ? 4 : 0, { duration: 300 }),
+      shadowOpacity: withTiming(isScrolled ? 0.08 : 0, { duration: 160 }),
+      elevation: withTiming(isScrolled ? 4 : 0, { duration: 160 }),
       // Optional: Add a very subtle border radius at bottom when scrolled if you want a "floating" feel
-      // borderBottomLeftRadius: withTiming(isScrolled ? 16 : 0, { duration: 300 }),
-      // borderBottomRightRadius: withTiming(isScrolled ? 16 : 0, { duration: 300 }),
+      // borderBottomLeftRadius: withTiming(isScrolled ? 16 : 0, { duration: 160 }),
+      // borderBottomRightRadius: withTiming(isScrolled ? 16 : 0, { duration: 160 }),
     };
   });
 
@@ -221,9 +221,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 12, // Modern squircle-ish
+    width: 44,
+    height: 44,
+    borderRadius: 14, // Modern squircle-ish
     backgroundColor: themeColors.card || '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
@@ -231,8 +231,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(0,0,0,0.03)', // Subtle border
   },
   iconPlaceholder: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
   },
 
   // Title Area
@@ -264,14 +264,14 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   title: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '800',
     color: themeColors.text || '#1E293B',
     letterSpacing: -0.3,
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '500',
     color: themeColors.subtleText || '#64748B',
     marginTop: 1,
