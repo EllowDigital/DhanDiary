@@ -18,6 +18,7 @@ import { subscribeSession } from '../utils/sessionEvents';
 import { getSession, saveSession } from '../db/session';
 import { resetRoot } from '../utils/rootNavigation';
 import { ensureCategory, DEFAULT_CATEGORY } from '../constants/categories';
+import { supportsLedgerCurrency } from '../utils/financePreferences';
 import { toCanonical, isIncome } from '../utils/transactionType';
 import { scheduleSync } from '../services/syncManager';
 import { uuidv4 } from '../utils/uuid';
@@ -414,8 +415,8 @@ export const useEntries = (userId?: string | null) => {
     ) => {
       const sid = await resolveUserId(userId);
       if (!sid) throw new Error('No active local account');
-      if (entry.currency && entry.currency !== 'INR') {
-        throw new Error('New transactions currently support INR only');
+      if (!supportsLedgerCurrency(entry.currency || 'INR')) {
+        throw new Error('Unsupported currency');
       }
       const now = new Date().toISOString();
 
@@ -429,7 +430,7 @@ export const useEntries = (userId?: string | null) => {
         type: toCanonical((entry as any).type),
         amount: Number((entry as any).amount) || 0,
         category: ensureCategory(entry.category),
-        currency: 'INR',
+        currency: entry.currency || 'INR',
         note: entry.note || null,
         date: created,
         sync_status: 0, // Pending sync

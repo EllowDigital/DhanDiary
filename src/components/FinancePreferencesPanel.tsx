@@ -76,7 +76,7 @@ export default function FinancePreferencesPanel() {
             <Text h4>{panel === 'currency' ? 'Default currency' : 'Manage categories'}</Text>
             <Text style={styles.note}>
               {panel === 'currency'
-                ? 'Applies to new transactions. Existing amounts and currencies stay unchanged.'
+                ? 'Applies to new transactions and ledger views. Switch back to view previous currencies; amounts stay unchanged.'
                 : 'Rename or remove categories for future use. Historical labels stay unchanged.'}
             </Text>
             <TextInput
@@ -92,7 +92,9 @@ export default function FinancePreferencesPanel() {
               <Button
                 title={editing === undefined ? 'Add category' : 'Save name'}
                 disabled={busy || !input.trim()}
-                onPress={() => categoryAction(() => changeCategory(preferences.categories, input, editing))}
+                onPress={() =>
+                  categoryAction(() => changeCategory(preferences.categories, input, editing))
+                }
               />
             )}
             <ScrollView keyboardShouldPersistTaps="handled" style={styles.list}>

@@ -20,6 +20,8 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 
 // Custom Hooks & Components
 import { useEntries } from '../hooks/useEntries';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
+import { currencyOf, entriesForCurrency, formatLedgerAmount } from '../utils/financePreferences';
 import { useAuth } from '../hooks/useAuth';
 import useDelayedLoading from '../hooks/useDelayedLoading';
 import FullScreenSpinner from '../components/FullScreenSpinner';
@@ -64,7 +66,7 @@ const FilterPill = React.memo(({ label, active, onPress }: any) => (
   </TouchableOpacity>
 ));
 
-const IncomeSummaryCard = React.memo(({ summary, fadeAnim, slideAnim }: any) => (
+const IncomeSummaryCard = React.memo(({ summary, fadeAnim, slideAnim, currency }: any) => (
   <Animated.View
     style={[styles.heroCard, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}
   >
@@ -73,7 +75,7 @@ const IncomeSummaryCard = React.memo(({ summary, fadeAnim, slideAnim }: any) => 
     <View style={styles.heroTopRow}>
       <View>
         <Text style={styles.heroLabel}>Total Received</Text>
-        <Text style={styles.heroValue}>₹{summary.total.toLocaleString('en-IN')}</Text>
+        <Text style={styles.heroValue}>{formatLedgerAmount(summary.total, currency)}</Text>
       </View>
       <View style={styles.heroIcon}>
         <MaterialIcon name="arrow-downward" size={26} color="#15803d" />
@@ -90,7 +92,7 @@ const IncomeSummaryCard = React.memo(({ summary, fadeAnim, slideAnim }: any) => 
       <View style={styles.verticalDivider} />
       <View style={styles.statCol}>
         <Text style={styles.statLabel}>AVG</Text>
-        <Text style={styles.statNum}>₹{summary.avg.toFixed(0)}</Text>
+        <Text style={styles.statNum}>{formatLedgerAmount(summary.avg, currency)}</Text>
       </View>
       <View style={styles.verticalDivider} />
       <View style={[styles.statCol, { flex: 1.5 }]}>
@@ -118,7 +120,7 @@ const SwipeableIncomeItem = React.memo(({ item, onEdit, onDelete }: any) => {
             <Text style={styles.compactCategory} numberOfLines={1}>
               {item.category}
             </Text>
-            <Text style={styles.compactAmount}>+₹{Number(item.amount).toLocaleString()}</Text>
+            <Text style={styles.compactAmount}>+{formatLedgerAmount(Number(item.amount), currencyOf(item))}</Text>
           </View>
           <View style={styles.compactSubRow}>
             <Text style={styles.compactNote} numberOfLines={1}>
@@ -140,6 +142,8 @@ const CashInList = () => {
 
   // Data Fetching
   const { entries, deleteEntry, isLoading, refetch } = useEntries(user?.id);
+  const { preferences } = useFinancePreferences();
+  const ledgerCurrency = preferences.currency;
   const showLoading = useDelayedLoading(Boolean(isLoading), 300);
 
   // Local State
@@ -180,12 +184,12 @@ const CashInList = () => {
   // --- DATA COMPUTATION ---
   const entryView = useMemo(
     () =>
-      buildEntryDisplay(entries, {
+      buildEntryDisplay(entriesForCurrency(entries || [], ledgerCurrency), {
         type: 'in',
         timeframe: timeFilter,
         sortMode,
       }),
-    [entries, timeFilter, sortMode]
+    [entries, timeFilter, sortMode, ledgerCurrency]
   );
 
   const summary = useMemo(
@@ -238,7 +242,12 @@ const CashInList = () => {
   const renderHeader = useMemo(
     () => (
       <View>
-        <IncomeSummaryCard summary={summary} fadeAnim={fadeAnim} slideAnim={slideAnim} />
+        <IncomeSummaryCard
+          summary={summary}
+          fadeAnim={fadeAnim}
+          slideAnim={slideAnim}
+          currency={ledgerCurrency}
+        />
 
         <View style={styles.filterSection}>
           <FlatList
@@ -276,6 +285,7 @@ const CashInList = () => {
     ),
     [
       summary,
+      ledgerCurrency,
       fadeAnim,
       slideAnim,
       timeFilter,

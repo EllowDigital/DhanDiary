@@ -26,6 +26,7 @@ import dayjs from 'dayjs';
 import SimpleButtonGroup from '../components/SimpleButtonGroup';
 import CategoryPickerModal from '../components/CategoryPickerModal';
 import { useFinancePreferences } from '../hooks/useFinancePreferences';
+import { currencyOf, entriesForCurrency, formatLedgerAmount } from '../utils/financePreferences';
 import { useEntries } from '../hooks/useEntries';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
@@ -141,7 +142,7 @@ const SwipeableHistoryItem = React.memo(
 
               <Text style={[styles.compactAmount, { color }]}>
                 {isInc ? '+' : '-'}
-                {item.currency || 'INR'} {amountStr}
+                {currencyOf(item)} {amountStr}
               </Text>
             </View>
             <View style={styles.compactSubRow}>
@@ -365,7 +366,7 @@ const EditTransactionModal = React.memo(
                         onPress={() => setAmount(val)}
                         style={styles.quickChip}
                       >
-                        <Text style={styles.quickChipText}>₹{val}</Text>
+                        <Text style={styles.quickChipText}>{currency} {val}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -464,6 +465,8 @@ const HistoryScreen = () => {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { entries = [], isLoading, updateEntry, deleteEntry } = useEntries(user?.id);
+  const { preferences } = useFinancePreferences();
+  const ledgerCurrency = preferences.currency;
   const { showToast } = useToast();
   const { width } = useWindowDimensions();
 
@@ -483,7 +486,7 @@ const HistoryScreen = () => {
   // We use useMemo but only for filtering, not for formatting every item.
   // Formatting is deferred to the renderItem component.
   const filtered = useMemo(() => {
-    const list = entries || [];
+    const list = entriesForCurrency(entries || [], ledgerCurrency);
     if (!list.length) return [];
 
     // Sort first (descending date)
@@ -506,7 +509,7 @@ const HistoryScreen = () => {
       const ts = resolveEntrySortKey(e);
       return ts >= cutoff;
     });
-  }, [entries, quickFilter]);
+  }, [entries, quickFilter, ledgerCurrency]);
 
   const summary = useMemo(() => {
     let net = 0;
@@ -573,7 +576,7 @@ const HistoryScreen = () => {
       <View style={styles.headerContainer}>
         <View style={styles.compactHero}>
           <View>
-            <Text style={styles.heroLabel}>Net Balance</Text>
+            <Text style={styles.heroLabel}>Net Balance ({ledgerCurrency})</Text>
             <Text
               style={[
                 styles.heroValue,
@@ -583,7 +586,7 @@ const HistoryScreen = () => {
                 },
               ]}
             >
-              {summary.net >= 0 ? '+' : ''}₹{Math.abs(summary.net).toLocaleString()}
+              {formatLedgerAmount(summary.net, ledgerCurrency)}
             </Text>
           </View>
           <View style={styles.countChip}>
@@ -615,7 +618,7 @@ const HistoryScreen = () => {
         )}
       </View>
     ),
-    [quickFilter, summary, filtered.length]
+    [quickFilter, summary, filtered.length, ledgerCurrency]
   );
 
   return (

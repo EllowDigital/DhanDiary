@@ -27,6 +27,8 @@ import { colors } from '../utils/design';
 import ScreenHeader from '../components/ScreenHeader';
 import DailyTrendChart from '../components/charts/DailyTrendChart';
 import { aggregateWithPreferSummary } from '../services/aggregates';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
+import { formatLedgerAmount } from '../utils/financePreferences';
 import { dayjsFrom } from '../utils/date';
 import { getSession } from '../db/session';
 import { subscribeSession } from '../utils/sessionEvents';
@@ -51,25 +53,7 @@ const CHART_CONFIG = {
 // --- UTILS ---
 const fontScale = (size: number) => size / PixelRatio.getFontScale();
 
-const formatCompact = (val: number, currency: string = 'INR') => {
-  const num = Number(val || 0);
-  const abs = Math.abs(num);
-  const prefix = currency === 'USD' ? '$' : '₹';
-
-  if (abs === 0) return '0';
-  if (abs > 0 && abs < 1) return prefix + num.toFixed(2);
-
-  if (currency === 'INR' || currency === '₹') {
-    if (abs >= 10000000) return prefix + (num / 10000000).toFixed(2) + 'Cr';
-    if (abs >= 100000) return prefix + (num / 100000).toFixed(2) + 'L';
-    return prefix + Math.round(num).toLocaleString('en-IN');
-  } else {
-    if (abs >= 1000000000) return prefix + (num / 1000000000).toFixed(2) + 'B';
-    if (abs >= 1000000) return prefix + (num / 1000000).toFixed(2) + 'M';
-    if (abs >= 1000) return prefix + (num / 1000).toFixed(1) + 'k';
-    return prefix + Math.round(num).toLocaleString();
-  }
-};
+const formatCompact = (val: number, currency = 'INR') => formatLedgerAmount(val, currency);
 
 // --- SUB-COMPONENTS (Memoized) ---
 
@@ -140,6 +124,8 @@ const StatsScreen = () => {
   const [activeYear, setActiveYear] = useState<number | null>(null);
   const [computing, setComputing] = useState(false);
   const [stats, setStats] = useState<any>(null);
+  const { preferences } = useFinancePreferences();
+  const ledgerCurrency = preferences.currency;
 
   // --- RESPONSIVE LAYOUT ---
   const maxContentWidth = 600;
@@ -310,7 +296,8 @@ const StatsScreen = () => {
         {
           signal: controller.signal,
           cacheBuster: String(txCacheBuster),
-          allowRemote: Boolean(isOnline),
+          allowRemote: false,
+          currency: ledgerCurrency,
         }
       );
 
@@ -369,9 +356,9 @@ const StatsScreen = () => {
     return () => {
       if (abortControllerRef.current) abortControllerRef.current.abort();
     };
-  }, [filter, rangeStart.valueOf(), rangeEnd.valueOf(), effectiveUserId, txCacheBuster, isOnline]);
+  }, [filter, rangeStart.valueOf(), rangeEnd.valueOf(), effectiveUserId, txCacheBuster, isOnline, ledgerCurrency]);
 
-  const currencySymbol = stats?.currency === 'USD' ? '$' : '₹';
+  const currencySymbol = ledgerCurrency;
   const isEmptyPeriod = Boolean(stats && Number(stats.count || 0) === 0);
   const showAuthGateLoading = authLoading && !effectiveUserId;
 
@@ -382,7 +369,7 @@ const StatsScreen = () => {
       <View style={[styles.headerWrapper, containerStyle]}>
         <ScreenHeader
           title="Analytics"
-          subtitle="Financial health overview"
+          subtitle={`Financial health overview · ${ledgerCurrency}`}
           showScrollHint={false}
           useSafeAreaPadding={false}
         />
@@ -457,7 +444,7 @@ const StatsScreen = () => {
             </View>
 
             {/* BALANCE CARD */}
-            {!stats ? (
+            {!stats || stats.currency !== ledgerCurrency ? (
               <View style={[styles.card, { height: 200, justifyContent: 'center' }]}>
                 <ActivityIndicator color={colors.primary} />
               </View>

@@ -48,7 +48,12 @@ const cacheKey = (
  * 1. LOCAL SQLITE AGGREGATION (Offline / Fallback)
  * ------------------------------------------------------------------
  */
-const aggregateLocally = async (userId: string, start: dayjs.Dayjs, end: dayjs.Dayjs) => {
+const aggregateLocally = async (
+  userId: string,
+  start: dayjs.Dayjs,
+  end: dayjs.Dayjs,
+  currency?: string
+) => {
   const totalDays = Math.abs(end.diff(start, 'day'));
   const bucketFmt = totalDays > 1095 ? '%Y' : totalDays > 60 ? '%Y-%m' : '%Y-%m-%d';
   const bucketUnit: 'year' | 'month' | 'day' =
@@ -73,11 +78,12 @@ const aggregateLocally = async (userId: string, start: dayjs.Dayjs, end: dayjs.D
     FROM transactions
     WHERE user_id = ?
       AND deleted_at IS NULL
+      ${currency ? "AND COALESCE(currency, 'INR') = ?" : ''}
       AND ${localDayExpr} >= ?
       AND ${localDayExpr} <= ?;
   `;
 
-  const [, totalRes] = await executeSqlAsync(totalSql, [userId, startKey, endKey]);
+  const [, totalRes] = await executeSqlAsync(totalSql, currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey]);
   const totalRow = totalRes.rows.length ? totalRes.rows.item(0) : null;
 
   const totalIn = Number(totalRow?.total_in || 0);
@@ -94,12 +100,13 @@ const aggregateLocally = async (userId: string, start: dayjs.Dayjs, end: dayjs.D
     FROM transactions
     WHERE user_id = ?
       AND deleted_at IS NULL
+      ${currency ? "AND COALESCE(currency, 'INR') = ?" : ''}
       AND ${localDayExpr} >= ?
       AND ${localDayExpr} <= ?
     GROUP BY ${bucketExpr}
     ORDER BY ${bucketExpr};
   `;
-  const [, trendRes] = await executeSqlAsync(trendSql, [userId, startKey, endKey]);
+  const [, trendRes] = await executeSqlAsync(trendSql, currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey]);
   const trendMap = new Map<string, number>();
   for (let i = 0; i < trendRes.rows.length; i++) {
     const r: any = trendRes.rows.item(i) || {};
@@ -137,13 +144,14 @@ const aggregateLocally = async (userId: string, start: dayjs.Dayjs, end: dayjs.D
     FROM transactions
     WHERE user_id = ?
       AND deleted_at IS NULL
+      ${currency ? "AND COALESCE(currency, 'INR') = ?" : ''}
       AND ${localDayExpr} >= ?
       AND ${localDayExpr} <= ?
     GROUP BY COALESCE(category,'Uncategorized')
     ORDER BY value DESC
     LIMIT 8;
   `;
-  const [, catRes] = await executeSqlAsync(catSql, [userId, startKey, endKey]);
+  const [, catRes] = await executeSqlAsync(catSql, currency ? [userId, currency, startKey, endKey] : [userId, startKey, endKey]);
   const pie = [] as { name: string; value: number; count: number }[];
   for (let i = 0; i < catRes.rows.length; i++) {
     const r: any = catRes.rows.item(i) || {};
@@ -169,7 +177,7 @@ const aggregateLocally = async (userId: string, start: dayjs.Dayjs, end: dayjs.D
     stddev: 0,
     maxIncome,
     maxExpense,
-    currency: 'INR',
+    currency: currency || 'INR',
     detectedCurrencies: [],
     dailyTrend,
     pieData: pie,
@@ -299,7 +307,7 @@ export const aggregateWithPreferSummary = async (
   userId: string | undefined,
   start: dayjs.Dayjs,
   end: dayjs.Dayjs,
-  opts?: { signal?: AbortSignal; cacheBuster?: string | number; allowRemote?: boolean }
+  opts?: { signal?: AbortSignal; cacheBuster?: string | number; allowRemote?: boolean; currency?: string }
 ): Promise<StatResult> => {
   if (!userId) {
     return {
@@ -319,6 +327,9 @@ export const aggregateWithPreferSummary = async (
       pieData: [],
     } as StatResult;
   }
+
+  // Currency-specific ledgers must bypass legacy summaries that mix currencies.
+  if (opts?.currency) return aggregateLocally(userId, start, end, opts.currency);
 
   // 1. Check Cache
   const key = cacheKey(userId, start, end, opts?.cacheBuster);

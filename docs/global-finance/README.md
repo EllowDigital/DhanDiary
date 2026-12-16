@@ -84,3 +84,13 @@ rename, archival or cloud synchronization. New writes remain INR-only; the curre
 that limitation, and editing an existing transaction does not overwrite its currency. Cloud sync
 fails closed in the mobile client instead of reading a database URL. An authenticated API is still
 required; do not enable direct Neon access. No database migration is needed for custom labels.
+
+## Settings-based local ledger
+
+Category choices are now account-scoped local preferences. Removing or renaming a choice does
+not rewrite any transaction. Existing labels remain available when editing historical records.
+The default currency also selects the displayed ledger in Home, income, expenses, History,
+Analytics and exports. Switch currency in Settings to view other ledgers; no conversion occurs.
+Only the listed two-decimal currencies are enabled for new local writes. Existing REAL storage
+and number-based aggregation are unchanged; exact decimal migration, other currencies,
+country selection, secure cloud sync and cross-device preferences remain pending.

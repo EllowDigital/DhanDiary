@@ -19,6 +19,8 @@ import dayjs from 'dayjs';
 // --- CUSTOM IMPORTS ---
 import ScreenHeader from '../components/ScreenHeader';
 import { useEntries } from '../hooks/useEntries';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
+import { entriesForCurrency } from '../utils/financePreferences';
 import { useAuth } from '../hooks/useAuth';
 import { colors } from '../utils/design';
 import { exportToFile, shareFile } from '../utils/reportExporter';
@@ -138,7 +140,12 @@ const ExportScreen = () => {
     };
   }, [user?.id]);
 
-  const { entries = [], refetch } = useEntries(resolvedUserId);
+  const { entries: allEntries = [], refetch } = useEntries(resolvedUserId);
+  const { preferences } = useFinancePreferences();
+  const entries = useMemo(
+    () => entriesForCurrency(allEntries, preferences.currency),
+    [allEntries, preferences.currency]
+  );
 
   // --- STATE ---
   const [exporting, setExporting] = useState(false);
@@ -294,7 +301,7 @@ const ExportScreen = () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
       const filePath = await exportToFile(format, finalData, {
-        title: `Report_${dayjs().format('YYYY-MM-DD')}`,
+        title: `Report_${preferences.currency}_${dayjs().format('YYYY-MM-DD')}`,
         periodLabel,
         groupBy: format === 'pdf' || format === 'excel' ? groupBy : 'none',
       });
