@@ -174,7 +174,8 @@ const TransactionCard = React.memo(TransactionCardInner, (prev, next) => {
       if (prev.item.updated_at !== next.item.updated_at) return false;
       if (prev.item.type !== next.item.type) return false;
       if (prev.item.currency !== next.item.currency) return false;
-      if (prev.item.category !== next.item.category || prev.item.note !== next.item.note) return false;
+      if (prev.item.category !== next.item.category || prev.item.note !== next.item.note)
+        return false;
     }
   } catch (e) {}
   // assume handlers stable (caller should memoize) — otherwise re-render

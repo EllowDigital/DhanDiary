@@ -92,7 +92,6 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   // Lift effect on scroll: Background opacity + Shadow ONLY (No Border Line)
   const isScrolled = scrollOffset > 10;
   const headerAnimatedStyle = useAnimatedStyle(() => {
-
     return {
       backgroundColor: themeColors.background || '#F8FAFC',
       // Removed borderBottomWidth/Color to fix the "black line" issue

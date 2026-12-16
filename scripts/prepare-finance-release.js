@@ -1,6 +1,7 @@
 const { spawnSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { URL } = require('node:url');
 
 const root = join(__dirname, '..');
 const args = process.argv.slice(2);

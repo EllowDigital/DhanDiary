@@ -138,16 +138,22 @@ export default function FinancePreferencesPanel() {
                         disabled={busy}
                         accessibilityLabel={`Remove ${name}`}
                         onPress={() =>
-                          Alert.alert('Remove category?', 'Existing transactions will not change.', [
-                            { text: 'Cancel', style: 'cancel' },
-                            {
-                              text: 'Remove',
-                              style: 'destructive',
-                              onPress: () => {
-                                categoryAction(() => removeCategory(preferences.categories, name));
+                          Alert.alert(
+                            'Remove category?',
+                            'Existing transactions will not change.',
+                            [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Remove',
+                                style: 'destructive',
+                                onPress: () => {
+                                  categoryAction(() =>
+                                    removeCategory(preferences.categories, name)
+                                  );
+                                },
                               },
-                            },
-                          ])
+                            ]
+                          )
                         }
                       >
                         <MaterialIcon name="delete-outline" size={22} color="#B91C1C" />
