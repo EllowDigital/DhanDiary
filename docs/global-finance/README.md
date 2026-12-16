@@ -1,0 +1,68 @@
+# Global finance upgrade: phase 1 and release gate
+
+Version 2.5.4, build 254. Develop on dev; do not merge or apply production SQL until approved.
+
+## Findings from the checked-in schema and source
+
+- PostgreSQL transactions use numeric(18,2); local SQLite uses REAL. Neither is an exact,
+  universal currency model. Legacy daily/monthly summaries omit currency from their keys.
+- The transaction schema already has a currency column; useEntries currently substitutes INR on
+  local reads. AddEntry and legacy reports also assume INR. Do not enable non-INR writes while
+  these paths or older clients can relabel data or combine balances.
+- Category selection uses a fixed list. ensureCategory maps unrecognized labels to Other.
+  Keep historical category labels and design stable category IDs before enabling custom writes.
+- Legacy direct-Neon query paths remain. The checked-in server is a legacy account-deletion
+  example, not an authenticated general transaction API. Do not restore mobile DB credentials.
+- The old Neon runner executes statements individually over HTTP and includes legacy backfill
+  behavior. Do not use it for this change or assume its BEGIN/COMMIT statements are atomic.
+
+## Phase 1 included
+
+Searchable responsive default-category picker; exact string-to-minor-unit helpers and
+currency-grouped balance primitives; mixed-currency PDF/Excel export rejection instead of
+misleading totals, and single-currency report labels. CSV/JSON retain individual records.
+The new helpers are not yet a replacement for every legacy total or write path.
+
+The two SQL drafts are additive and deliberately not connected to an automatic migration runner.
+They do not backfill or touch existing transaction rows. Do not execute them against production.
+Country/currency code shape checks are not an authoritative ISO dataset or full validation.
+
+## Migration safety checklist
+
+1. Inspect the live schema read-only using information_schema, pg_catalog, indexes, constraints,
+   triggers, roles, and grants. Confirm actual user IDs, currency metadata, precision and table names.
+2. Verify Neon point-in-time recovery, create a restricted isolated branch and a protected backup.
+   Record the restore point. Never put connection URLs, dumps or actual financial data into GitHub.
+3. Capture a consistent baseline on the isolated branch: row counts, primary/foreign keys,
+   duplicate IDs, per-user per-currency exact totals, timestamps, deleted rows and sync metadata.
+   Compare full old/new row sets within the secure environment, not just aggregate counts.
+4. Review the drafts for live schema differences and run them twice on the isolated branch.
+   Verify existing table definitions and rows are unchanged; test failure and rollback.
+5. Add authenticated API endpoints; derive user ownership from verified Clerk tokens, never
+   request-supplied identity. Restrict roles, grant only required access and test cross-user denial.
+6. Integrate non-destructive SQLite migrations with logout/account deletion, owner isolation,
+   pending writes, tombstones, retry, conflict resolution and old app upgrade tests.
+7. Introduce a vetted ISO 3166/4217 and country-to-currency dataset. Define decimal precision
+   per currency; persist exact amounts in a new representation with explicit scale.
+   Backfill only after auditing existing currency values. Never relabel a known currency.
+8. Add transaction category references without changing historical labels or existing identifiers.
+   Handle category rename/archive and old-client writes; verify sync dependencies.
+9. Introduce currency-keyed summaries, dashboards, analytics and exports. Do not publish mixed
+   totals, guess conversion rates or silently round historical amounts. Optional FX needs a
+   trusted source, timestamp and persisted conversion rate.
+10. Gate new writes on server/client compatibility. Test old clients against the expanded schema
+    and verify they cannot overwrite new currency/category metadata.
+11. Run full CI, migration and device tests. Obtain explicit approval before production SQL or
+    merging to master. Document actual recovery/rollback rehearsal results before release.
+
+## Recovery
+
+Before any new-feature writes, a failed transactional draft should roll back without changing
+old rows. If a deployment succeeds but the app is rolled back, keep the additive tables and
+disable new writes; do not drop data. If corruption occurs, stop writes and sync, preserve the
+affected branch for investigation, and use the verified Neon recovery point to reconcile
+post-backup transactions. Do not blindly restore over a live database.
+
+No live Neon schema inspection, backup, migration, production-data reconciliation, or
+end-to-end device testing has been performed by the phase 1 commit. The full feature set is
+not release-ready.
