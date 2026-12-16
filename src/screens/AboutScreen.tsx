@@ -310,7 +310,7 @@ const AboutScreen: React.FC = () => {
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
 
       <View
         style={[

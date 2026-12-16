@@ -17,13 +17,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { Swipeable } from 'react-native-gesture-handler';
 
 // Custom Hooks & Components
 import { useEntries } from '../hooks/useEntries';
 import { useAuth } from '../hooks/useAuth';
 import useDelayedLoading from '../hooks/useDelayedLoading';
 import FullScreenSpinner from '../components/FullScreenSpinner';
+import SwipeableTransactionRow from '../components/SwipeableTransactionRow';
 import ScreenHeader from '../components/ScreenHeader';
 
 // Utils
@@ -105,67 +105,10 @@ const IncomeSummaryCard = React.memo(({ summary, fadeAnim, slideAnim }: any) => 
 
 // --- SWIPEABLE COMPACT ROW ---
 const SwipeableIncomeItem = React.memo(({ item, onEdit, onDelete }: any) => {
-  const swipeableRef = useRef<Swipeable>(null);
   const dateStr = formatDate(item.date || item.created_at);
 
-  // Render Right Actions (Swipe Left -> Edit)
-  const renderRightActions = (_progress: any, dragX: any) => {
-    const scale = dragX.interpolate({
-      inputRange: [-80, 0],
-      outputRange: [1, 0],
-      extrapolate: 'clamp',
-    });
-
-    return (
-      <TouchableOpacity
-        style={styles.rightAction}
-        onPress={() => {
-          swipeableRef.current?.close();
-          onEdit();
-        }}
-      >
-        <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
-          <MaterialIcon name="edit" size={24} color="white" />
-          <Text style={styles.actionText}>Edit</Text>
-        </Animated.View>
-      </TouchableOpacity>
-    );
-  };
-
-  // Render Left Actions (Swipe Right -> Delete)
-  const renderLeftActions = (_progress: any, dragX: any) => {
-    const scale = dragX.interpolate({
-      inputRange: [0, 80],
-      outputRange: [0, 1],
-      extrapolate: 'clamp',
-    });
-
-    return (
-      <TouchableOpacity
-        style={styles.leftAction}
-        onPress={() => {
-          swipeableRef.current?.close();
-          onDelete();
-        }}
-      >
-        <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
-          <MaterialIcon name="delete" size={24} color="white" />
-          <Text style={styles.actionText}>Delete</Text>
-        </Animated.View>
-      </TouchableOpacity>
-    );
-  };
-
   return (
-    <Swipeable
-      ref={swipeableRef}
-      renderRightActions={renderRightActions}
-      renderLeftActions={renderLeftActions}
-      containerStyle={styles.swipeContainer}
-      friction={2}
-      overshootRight={false}
-      overshootLeft={false}
-    >
+    <SwipeableTransactionRow styles={styles} onEdit={onEdit} onDelete={onDelete}>
       <View style={styles.compactRow}>
         <View style={[styles.compactIcon, { backgroundColor: '#ecfdf5' }]}>
           <MaterialIcon name={getIconForCategory(item.category) as any} size={20} color="#15803d" />
@@ -185,7 +128,7 @@ const SwipeableIncomeItem = React.memo(({ item, onEdit, onDelete }: any) => {
           </View>
         </View>
       </View>
-    </Swipeable>
+    </SwipeableTransactionRow>
   );
 });
 
@@ -362,7 +305,7 @@ const CashInList = () => {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" />
 
       <View style={{ paddingHorizontal: isTablet ? 0 : 0 }}>
         <ScreenHeader

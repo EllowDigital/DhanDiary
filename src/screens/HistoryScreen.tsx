@@ -5,7 +5,6 @@ import {
   FlatList,
   Alert,
   Modal,
-  InteractionManager,
   ScrollView,
   TouchableOpacity,
   TouchableWithoutFeedback,
@@ -14,13 +13,11 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   useWindowDimensions,
-  Animated,
   LayoutAnimation,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text, Button, Input } from '@rneui/themed';
-import { Swipeable } from 'react-native-gesture-handler';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import dayjs from 'dayjs';
@@ -37,6 +34,7 @@ import useDelayedLoading from '../hooks/useDelayedLoading';
 import FullScreenSpinner from '../components/FullScreenSpinner';
 import { colors, spacing } from '../utils/design';
 import { DEFAULT_CATEGORY, ensureCategory, getIconForCategory } from '../constants/categories';
+import SwipeableTransactionRow from '../components/SwipeableTransactionRow';
 import ScreenHeader from '../components/ScreenHeader';
 import { formatDate } from '../utils/date';
 import { isIncome } from '../utils/transactionType';
@@ -100,69 +98,11 @@ const SwipeableHistoryItem = React.memo(
     const dateStr = formatDate(item.date || item.created_at);
     const amountStr = inrFormatter.format(Number(item.amount) || 0);
 
-    const swipeableRef = useRef<Swipeable>(null);
-
-    // Swipe Left -> Edit (Blue)
-    const renderRightActions = (
-      _progress: Animated.AnimatedInterpolation<number>,
-      dragX: Animated.AnimatedInterpolation<number>
-    ) => {
-      const scale = dragX.interpolate({
-        inputRange: [-80, 0],
-        outputRange: [1, 0],
-        extrapolate: 'clamp',
-      });
-      return (
-        <TouchableOpacity
-          style={styles.rightAction}
-          onPress={() => {
-            swipeableRef.current?.close();
-            onEdit(item);
-          }}
-        >
-          <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
-            <MaterialIcon name="edit" size={24} color="white" />
-            <Text style={styles.actionText}>Edit</Text>
-          </Animated.View>
-        </TouchableOpacity>
-      );
-    };
-
-    // Swipe Right -> Delete (Red)
-    const renderLeftActions = (
-      _progress: Animated.AnimatedInterpolation<number>,
-      dragX: Animated.AnimatedInterpolation<number>
-    ) => {
-      const scale = dragX.interpolate({
-        inputRange: [0, 80],
-        outputRange: [0, 1],
-        extrapolate: 'clamp',
-      });
-      return (
-        <TouchableOpacity
-          style={styles.leftAction}
-          onPress={() => {
-            swipeableRef.current?.close();
-            onDelete(item.local_id);
-          }}
-        >
-          <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
-            <MaterialIcon name="delete" size={24} color="white" />
-            <Text style={styles.actionText}>Delete</Text>
-          </Animated.View>
-        </TouchableOpacity>
-      );
-    };
-
     return (
-      <Swipeable
-        ref={swipeableRef}
-        renderLeftActions={renderLeftActions}
-        renderRightActions={renderRightActions}
-        containerStyle={styles.swipeContainer}
-        friction={2}
-        overshootRight={false}
-        overshootLeft={false}
+      <SwipeableTransactionRow
+        styles={styles}
+        onEdit={() => onEdit(item)}
+        onDelete={() => onDelete(item.local_id)}
       >
         <TouchableOpacity
           activeOpacity={0.9}
@@ -209,7 +149,7 @@ const SwipeableHistoryItem = React.memo(
             </View>
           </View>
         </TouchableOpacity>
-      </Swipeable>
+      </SwipeableTransactionRow>
     );
   }
 );
@@ -674,7 +614,7 @@ const HistoryScreen = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <StatusBar barStyle="dark-content" />
       <View style={{ paddingHorizontal: width >= 768 ? spacing(4) : 0 }}>
         <ScreenHeader
           title="History"
@@ -708,7 +648,7 @@ const HistoryScreen = () => {
               <MaterialIcon name="receipt-long" size={48} color={colors.border} />
               <Text style={styles.emptyText}>No records found</Text>
             </View>
-          ) : null
+          ) : undefined
         }
       />
 

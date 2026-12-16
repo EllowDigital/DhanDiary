@@ -23,7 +23,7 @@ const getNeonReachableCached = async (timeoutMs: number) => {
   if (NEON_REACHABLE_CACHE && now - NEON_REACHABLE_CACHE.ts < NEON_REACHABLE_CACHE_MS) {
     return NEON_REACHABLE_CACHE.ok;
   }
-  let ok = false;
+  let ok: boolean;
   try {
     ok = await checkNeonConnection(timeoutMs);
   } catch (e) {

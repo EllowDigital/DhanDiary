@@ -224,8 +224,8 @@ export const query = async <T = any>(
         msg.includes('unauthorized') ||
         msg.includes('password authentication failed')
       ) {
-        console.warn('[Neon] Auth failure', msg);
-        throw new Error('Unauthorized');
+        console.warn('[Neon] Auth failure');
+        throw new Error('Unauthorized', { cause: error });
       }
 
       if (
@@ -265,13 +265,10 @@ export const query = async <T = any>(
             msg.includes('invalid input syntax for type uuid') ||
             msg.includes('invalid input syntax for type')
           ) {
-            if (typeof __DEV__ !== 'undefined' && __DEV__) {
-              console.error('Neon Query permanent error (invalid input):', error);
-            } else {
-              console.warn('Neon Query encountered an invalid input (suppressed)');
-            }
-            // Throw a generic error in production so UI does not show raw DB details.
-            throw new Error('Server temporarily unavailable. Please try again later.');
+            console.warn('Neon Query encountered an invalid input (suppressed)');
+            throw new Error('Server temporarily unavailable. Please try again later.', {
+              cause: error,
+            });
           }
 
           if (typeof __DEV__ !== 'undefined' && __DEV__) {

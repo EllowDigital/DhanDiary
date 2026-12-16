@@ -81,14 +81,12 @@ export const setBiometricEnabled = async (userId: string, enabled: boolean): Pro
   const key = biometricEnabledKey(userId);
 
   // Write to SecureStore first.
-  let secureOk = false;
   try {
     await addBiometricKeyToIndex(key);
     if (enabled) await SecureStore.setItemAsync(key, 'true');
     else await SecureStore.deleteItemAsync(key);
-    secureOk = true;
-  } catch (e) {
-    secureOk = false;
+  } catch {
+    // Continue with the fallback store below.
   }
 
   // Also write to AsyncStorage fallback so the setting can still persist
@@ -99,8 +97,4 @@ export const setBiometricEnabled = async (userId: string, enabled: boolean): Pro
   } catch (e) {
     // ignore
   }
-
-  // If SecureStore succeeded, prefer it as the single source of truth.
-  // (We keep the fallback value anyway; reads prefer SecureStore.)
-  if (secureOk) return;
 };

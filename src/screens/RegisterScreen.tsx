@@ -1,3 +1,4 @@
+import { waitForIdle } from '../utils/background';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -15,7 +16,6 @@ import {
   useWindowDimensions,
   Animated,
   Easing,
-  InteractionManager,
   Keyboard,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -320,9 +320,7 @@ const RegisterScreen = () => {
       }
 
       if (Platform.OS === 'android') {
-        await new Promise<void>((resolve) =>
-          InteractionManager.runAfterInteractions(() => resolve())
-        );
+        await waitForIdle();
       }
 
       const startFlow = strategy === 'google' ? startGoogleFlow : startGithubFlow;
@@ -452,7 +450,7 @@ const RegisterScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
 
       <LinearGradient
         colors={['#E0F2FE', '#F0F9FF', '#FFFFFF']}

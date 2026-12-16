@@ -132,3 +132,4 @@ coverage/
 /backups/
 /gitleaks-report.json
 /gitleaks-report.sarif
+*.local

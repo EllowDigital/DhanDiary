@@ -554,7 +554,7 @@ const ForgotPasswordScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
 
       <LinearGradient
         colors={['#E0F2FE', '#F0F9FF', '#FFFFFF']}

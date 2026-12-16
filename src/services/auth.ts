@@ -174,7 +174,7 @@ export const registerOnline = async (
     return { id: user.id, name: user.name || '', email: user.email };
   } catch (err: any) {
     if (err?.code === '23505' || err?.message?.includes('unique constraint')) {
-      throw new Error('This email is already registered.');
+      throw new Error('This email is already registered.', { cause: err });
     }
     throw err;
   }

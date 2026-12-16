@@ -11,7 +11,13 @@ export default ({ config }) => {
     throw new Error('Direct Neon mobile access is disabled. Use a trusted backend API.');
   }
   const extra = { ...config.extra };
-  for (const key of ['NEON_URL', 'CLERK_SECRET', 'CLERK_SECRET_KEY', 'CLERK_DELETE_API_KEY', 'DELETE_API_KEY']) {
+  for (const key of [
+    'NEON_URL',
+    'CLERK_SECRET',
+    'CLERK_SECRET_KEY',
+    'CLERK_DELETE_API_KEY',
+    'DELETE_API_KEY',
+  ]) {
     delete extra[key];
   }
   return {

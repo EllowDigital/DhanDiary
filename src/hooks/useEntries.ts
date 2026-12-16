@@ -1,5 +1,5 @@
+import { runWhenIdle } from '../utils/background';
 import React from 'react';
-import { InteractionManager } from 'react-native';
 import {
   useQuery,
   useMutation,
@@ -382,7 +382,7 @@ export const useEntries = (userId?: string | null) => {
           refetchDebounceRef.current = null;
           // UI-first: run the refetch after current interactions (scroll/tap)
           // to avoid jank when a sync completes.
-          InteractionManager.runAfterInteractions(() => {
+          runWhenIdle(() => {
             try {
               refetch();
             } catch (e) {}

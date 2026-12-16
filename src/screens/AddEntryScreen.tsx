@@ -69,7 +69,7 @@ const AddEntryScreen: React.FC = () => {
   const navigation = useNavigation();
   const route = useRoute<AddEntryRouteProp>();
   const insets = useSafeAreaInsets();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const { user } = useAuth();
   const [fallbackSession, setFallbackSession] = useState<any>(null);
@@ -364,7 +364,7 @@ const AddEntryScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F8FAFC'} />
+      <StatusBar barStyle="dark-content" />
 
       <ScreenHeader
         title={editingLocalId ? 'Edit Transaction' : 'New Transaction'}

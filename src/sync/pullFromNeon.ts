@@ -183,7 +183,7 @@ export async function pullFromNeon(options?: {
         });
     } catch (e) {}
 
-    let remoteRows: Array<any> = [];
+    let remoteRows: Array<any>;
     try {
       const params = [userId, pageCursorUpdatedAtMs || 0, pageCursorId || null];
       remoteRows = (await neonQuery(sql, params)) || [];

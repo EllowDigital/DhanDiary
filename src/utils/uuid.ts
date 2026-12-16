@@ -46,7 +46,8 @@ export const uuidv4 = (): string => {
       // Do not fall back to Math.random(), which is not cryptographically secure.
       // Fail explicitly so that environments without secure randomness are fixed/configured properly.
       throw new Error(
-        'uuidv4: secure random number generation is not available in this environment'
+        'uuidv4: secure random number generation is not available in this environment',
+        { cause: _e }
       );
     }
   }

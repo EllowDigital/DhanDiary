@@ -11,7 +11,7 @@ Thank you for your interest in contributing! Bug reports, fixes, tests, document
 
 ## Local development
 
-DhanDiary is built with React Native, Expo SDK 54, TypeScript, SQLite for local storage, and optional Neon PostgreSQL integration.
+DhanDiary is built with React Native, Expo SDK 58, TypeScript, SQLite for local storage, and optional Neon PostgreSQL integration.
 
 1. Install a supported Node.js version (see `package.json`).
 2. Clone the repository and install dependencies:

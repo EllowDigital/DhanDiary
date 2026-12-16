@@ -3,7 +3,7 @@
 // This keeps the app from crashing in development while you use a development
 // client or before installing native dependencies. For production builds,
 // prefer the real `@react-native-async-storage/async-storage` native module.
-let AsyncStorageImpl: any = null;
+let AsyncStorageImpl: any;
 
 // Try to require the community AsyncStorage module safely only if `require` exists.
 if (typeof require === 'function') {
