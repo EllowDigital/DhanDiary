@@ -2,7 +2,8 @@ const { currencies } = require('../src/constants/iso.json');
 
 const scales = new Map(currencies.map(({ code, scale }) => [code, scale]));
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
-const isoDate = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d))?$/;
+const isoDate =
+  /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d))?$/;
 
 class ApiError extends Error {
   constructor(status, error, fields = {}) {
@@ -22,8 +23,12 @@ function fields(item, allowed) {
 }
 
 function text(value, max) {
-  return typeof value === 'string' && value.length <= max && !value.includes('\0') &&
-    value.isWellFormed();
+  return (
+    typeof value === 'string' &&
+    value.length <= max &&
+    !value.includes('\0') &&
+    value.isWellFormed()
+  );
 }
 
 function timestamp(input) {
@@ -47,8 +52,10 @@ function label(value) {
 function categoryId(id, type) {
   check(text(id, 256));
   const prefix = 'legacy:' + type + ':';
-  check(uuid.test(id) ||
-    (id.startsWith(prefix) && id === prefix + label(id.slice(prefix.length))?.name_key));
+  check(
+    uuid.test(id) ||
+      (id.startsWith(prefix) && id === prefix + label(id.slice(prefix.length))?.name_key)
+  );
   return id;
 }
 
@@ -67,12 +74,23 @@ function category(item) {
   check(normalized);
   check(row.icon === null || (text(row.icon, 64) && /^[a-zA-Z0-9_-]+$/.test(row.icon)));
   check(row.color === null || (text(row.color, 7) && /^#[0-9a-fA-F]{6}$/.test(row.color)));
-  return { ...row, ...normalized, archived_at: row.archived_at === null ? null : timestamp(row.archived_at) };
+  return {
+    ...row,
+    ...normalized,
+    archived_at: row.archived_at === null ? null : timestamp(row.archived_at),
+  };
 }
 
 function transaction(item) {
   const row = common(item, [
-    'amount_minor', 'amount_scale', 'currency', 'date', 'deleted_at', 'category_id', 'category', 'note',
+    'amount_minor',
+    'amount_scale',
+    'currency',
+    'date',
+    'deleted_at',
+    'category_id',
+    'category',
+    'note',
   ]);
   check(text(row.id, 36) && uuid.test(row.id));
   check(Number.isInteger(row.amount_scale) && row.amount_scale === scales.get(row.currency));
@@ -80,7 +98,11 @@ function transaction(item) {
   if (row.category_id !== null) categoryId(row.category_id, row.type);
   check(row.category === null || text(row.category, 512));
   check(row.note === null || text(row.note, 8192));
-  return { ...row, date: timestamp(row.date), deleted_at: row.deleted_at === null ? null : timestamp(row.deleted_at) };
+  return {
+    ...row,
+    date: timestamp(row.date),
+    deleted_at: row.deleted_at === null ? null : timestamp(row.deleted_at),
+  };
 }
 
 function validate(action, body) {
@@ -91,7 +113,11 @@ function validate(action, body) {
   if (action === 'pull') {
     fields(body, ['cursor']);
     const cursor = body.cursor ?? '0';
-    check(typeof cursor === 'string' && /^\d{1,19}$/.test(cursor) && BigInt(cursor) <= 9223372036854775807n);
+    check(
+      typeof cursor === 'string' &&
+        /^\d{1,19}$/.test(cursor) &&
+        BigInt(cursor) <= 9223372036854775807n
+    );
     return { cursor };
   }
   check(action === 'push');

@@ -5,17 +5,29 @@ const categories = {
   kind: 'categories',
   table: 'public.finance_categories_v2',
   columns: {
-    id: 'text', type: 'text', name: 'text', name_key: 'text', icon: 'text',
-    color: 'text', archived_at: 'timestamptz',
+    id: 'text',
+    type: 'text',
+    name: 'text',
+    name_key: 'text',
+    icon: 'text',
+    color: 'text',
+    archived_at: 'timestamptz',
   },
 };
 const transactions = {
   kind: 'transactions',
   table: 'public.finance_transactions_v2',
   columns: {
-    id: 'uuid', type: 'text', amount_minor: 'numeric', amount_scale: 'smallint',
-    currency: 'text', category_id: 'text', category: 'text', note: 'text',
-    date: 'timestamptz', deleted_at: 'timestamptz',
+    id: 'uuid',
+    type: 'text',
+    amount_minor: 'numeric',
+    amount_scale: 'smallint',
+    currency: 'text',
+    category_id: 'text',
+    category: 'text',
+    note: 'text',
+    date: 'timestamptz',
+    deleted_at: 'timestamptz',
   },
 };
 
@@ -42,11 +54,15 @@ function wireRow(row) {
 }
 
 async function pull(db, owner, cursor) {
-  const query = [categories, transactions].map((spec) => `
+  const query = [categories, transactions]
+    .map(
+      (spec) => `
     (SELECT revision, '${spec.kind}' AS kind, ${projection(spec)} AS row
        FROM ${spec.table}
       WHERE user_id = $1 AND revision > $2::bigint
-      ORDER BY revision LIMIT $3)`).join(' UNION ALL ');
+      ORDER BY revision LIMIT $3)`
+    )
+    .join(' UNION ALL ');
   const { rows } = await db.query(
     `SELECT * FROM (${query}) AS changes ORDER BY revision LIMIT $3`,
     [owner, cursor, PAGE_SIZE + 1]
@@ -60,12 +76,21 @@ async function pull(db, owner, cursor) {
 }
 
 function acknowledgement(row) {
-  return { id: row.id, updated_at: Number(row.updated_at), server_version: Number(row.server_version) };
+  return {
+    id: row.id,
+    updated_at: Number(row.updated_at),
+    server_version: Number(row.server_version),
+  };
 }
 
 function unmodifiedSeed(row) {
-  return row.server_version === 0 && row.id === 'legacy:' + row.type + ':' + row.name_key &&
-    !row.icon && !row.color && !row.archived_at;
+  return (
+    row.server_version === 0 &&
+    row.id === 'legacy:' + row.type + ':' + row.name_key &&
+    !row.icon &&
+    !row.color &&
+    !row.archived_at
+  );
 }
 
 async function pushRows(db, owner, spec, incoming) {
@@ -87,13 +112,18 @@ async function pushRows(db, owner, spec, incoming) {
       // A lost response must be safe to retry, including first-run category seeds
       // from another device after the user has already edited the server copy.
       if (row.server_version > old.server_version) conflict(kind, row.id);
-      if (keys.every((key) => key === 'name_key' || old[key] === row[key]) ||
-          (spec === categories && unmodifiedSeed(row))) {
+      if (
+        keys.every((key) => key === 'name_key' || old[key] === row[key]) ||
+        (spec === categories && unmodifiedSeed(row))
+      ) {
         results.push(acknowledgement(old));
         continue;
       }
-      if (row.server_version !== old.server_version ||
-          (spec === categories && row.type !== old.type)) conflict(kind, row.id);
+      if (
+        row.server_version !== old.server_version ||
+        (spec === categories && row.type !== old.type)
+      )
+        conflict(kind, row.id);
     } else if (row.server_version !== 0) {
       conflict(kind, row.id);
     }
@@ -108,8 +138,13 @@ async function pushRows(db, owner, spec, incoming) {
       [owner, changes.map(({ name_key }) => name_key)]
     );
     for (const row of changes) {
-      if (names.some((other) => other.type === row.type && other.name_key === row.name_key &&
-          other.id !== row.id)) conflict(kind, row.id);
+      if (
+        names.some(
+          (other) =>
+            other.type === row.type && other.name_key === row.name_key && other.id !== row.id
+        )
+      )
+        conflict(kind, row.id);
       names.push(row);
     }
   } else {
@@ -131,8 +166,10 @@ async function pushRows(db, owner, spec, incoming) {
   // inserts and updates re-check the version in SQL. Never update ownership,
   // category type, creation time or primary keys on conflict.
   const defs = keys.map((key) => key + ' ' + columns[key]).join(', ');
-  const updates = keys.filter((key) => key !== 'id' && !(spec === categories && key === 'type'))
-    .map((key) => key + ' = EXCLUDED.' + key).join(', ');
+  const updates = keys
+    .filter((key) => key !== 'id' && !(spec === categories && key === 'type'))
+    .map((key) => key + ' = EXCLUDED.' + key)
+    .join(', ');
   const { rows: written } = await db.query(
     `INSERT INTO ${table} AS existing (user_id, ${keys.join(', ')}, created_at, server_version)
       SELECT $1::uuid, incoming.* FROM jsonb_to_recordset($2::jsonb) AS incoming(

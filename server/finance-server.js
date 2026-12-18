@@ -20,14 +20,17 @@ function clerkAuth(clerk, { issuer, authorizedParties, secretKey, jwtKey }) {
         claims.iss !== issuer ||
         !/^user_[a-zA-Z0-9]+$/.test(claims.sub) ||
         !/^sess_[a-zA-Z0-9]+$/.test(claims.sid) ||
-        !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000 ||
+        !Number.isFinite(claims.exp) ||
+        claims.exp <= Date.now() / 1000 ||
         (claims.azp && !authorizedParties.includes(claims.azp)) ||
-        claims.act || claims.sts === 'pending'
-      ) throw new ApiError(401, 'unauthorized');
+        claims.act ||
+        claims.sts === 'pending'
+      )
+        throw new ApiError(401, 'unauthorized');
       // Validate revocations too. Fail closed if Clerk cannot confirm this session.
       const session = await clerk.sessions.getSession(claims.sid);
-      if (session.status !== 'active' || session.userId !== claims.sub ||
-          session.id !== claims.sid) throw new ApiError(401, 'unauthorized');
+      if (session.status !== 'active' || session.userId !== claims.sub || session.id !== claims.sid)
+        throw new ApiError(401, 'unauthorized');
       return claims.sub;
     },
     async provision(clerkId) {
@@ -100,8 +103,10 @@ function createFinanceServer(pool, auth) {
 async function start() {
   const secretKey = process.env.CLERK_SECRET_KEY;
   const issuer = process.env.CLERK_ISSUER;
-  const authorizedParties = (process.env.CLERK_AUTHORIZED_PARTIES || '').split(',')
-    .map((party) => party.trim()).filter(Boolean);
+  const authorizedParties = (process.env.CLERK_AUTHORIZED_PARTIES || '')
+    .split(',')
+    .map((party) => party.trim())
+    .filter(Boolean);
   const connectionString = process.env.FINANCE_DATABASE_URL;
   if (!secretKey || !issuer?.startsWith('https://') || !connectionString)
     throw new Error('Missing server configuration');
@@ -118,7 +123,9 @@ async function start() {
 
 if (require.main === module) {
   start().catch(() => {
-    console.error('Finance server startup failed. Check configuration, migration and database role.');
+    console.error(
+      'Finance server startup failed. Check configuration, migration and database role.'
+    );
     process.exitCode = 1;
   });
 }

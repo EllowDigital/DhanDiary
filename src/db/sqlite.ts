@@ -39,7 +39,7 @@ export async function wipeLocalData(userId: string): Promise<void> {
     await db.runAsync('DELETE FROM finance_categories WHERE user_id = ?', [userId]);
     await db.runAsync('DELETE FROM meta WHERE key = ?', ['category_seed:' + userId]);
     await db.runAsync('DELETE FROM local_owners WHERE user_id = ?', [userId]);
-    const columns = await db.getAllAsync<{name:string}>('PRAGMA table_info(local_entries)');
+    const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(local_entries)');
     if (columns.some((column) => column.name === 'user_id')) {
       await db.runAsync('DELETE FROM local_entries WHERE user_id = ?', [userId]);
     }

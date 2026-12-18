@@ -32,16 +32,20 @@ export const getSession = async (): Promise<Session> => {
 export async function getOrCreateLocalOwner(clerkId: string): Promise<string> {
   if (!clerkId || clerkId.trim() !== clerkId) throw new Error('Sign in to open this ledger.');
   await initDB();
-  const read = () => getFirstAsync<{user_id:string}>(
-    'SELECT user_id FROM local_owners WHERE clerk_id = ?', [clerkId]
-  );
+  const read = () =>
+    getFirstAsync<{ user_id: string }>('SELECT user_id FROM local_owners WHERE clerk_id = ?', [
+      clerkId,
+    ]);
   const mapped = await read();
   if (mapped) return mapped.user_id;
   const session = await getSession();
   const owner = session?.clerk_id === clerkId && isUuid(session.id) ? session.id : uuidv4();
   // Concurrent requests for the same verified subject must converge. A UUID
   // already linked to another subject is a hard error, never a reassignment.
-  await runAsync('INSERT INTO local_owners(clerk_id,user_id) VALUES (?,?) ON CONFLICT(clerk_id) DO NOTHING', [clerkId,owner]);
+  await runAsync(
+    'INSERT INTO local_owners(clerk_id,user_id) VALUES (?,?) ON CONFLICT(clerk_id) DO NOTHING',
+    [clerkId, owner]
+  );
   const result = await read();
   if (!result) throw new Error('Unable to open local account.');
   return result.user_id;
@@ -89,7 +93,7 @@ export const saveSession = async (
       notifySessionChanged();
     } catch (e) {}
   } catch (e) {
-    throw new Error('Unable to save local session.', {cause: e});
+    throw new Error('Unable to save local session.', { cause: e });
   }
 };
 

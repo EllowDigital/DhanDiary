@@ -20,18 +20,23 @@ export type Conversion = { currency: string; rates: ExchangeRates };
 
 export class RateUnavailable extends Error {
   constructor(currency?: string) {
-    super(currency
-      ? `No recent rate for ${currency}. Choose a single currency or turn off conversion.`
-      : 'Rates are unavailable. Try again online or turn off conversion.');
+    super(
+      currency
+        ? `No recent rate for ${currency}. Choose a single currency or turn off conversion.`
+        : 'Rates are unavailable. Try again online or turn off conversion.'
+    );
   }
 }
 
-const validRate = (rate: string) =>
-  /^\d{1,12}(?:\.\d{1,18})?$/.test(rate) && /[1-9]/.test(rate);
+const validRate = (rate: string) => /^\d{1,12}(?:\.\d{1,18})?$/.test(rate) && /[1-9]/.test(rate);
 
 export function parseRates(csv: string, fetchedAt: string, cached = false): ExchangeRates {
-  if (typeof csv !== 'string' || csv.length > 100_000 ||
-      !Number.isFinite(Date.parse(fetchedAt)) || new Date(fetchedAt).toISOString() !== fetchedAt) {
+  if (
+    typeof csv !== 'string' ||
+    csv.length > 100_000 ||
+    !Number.isFinite(Date.parse(fetchedAt)) ||
+    new Date(fetchedAt).toISOString() !== fetchedAt
+  ) {
     throw new RateUnavailable();
   }
   const [header, ...lines] = csv.trim().split(/\r?\n/);
@@ -40,10 +45,18 @@ export function parseRates(csv: string, fetchedAt: string, cached = false): Exch
   for (const line of lines) {
     const [date, base, code, rate, ...extra] = line.split(',');
     // The feed may also include non-ISO assets and discontinued currencies.
-    if (base !== 'EUR' || !/^[A-Z]{3}$/.test(code) || code === 'EUR' || extra.length ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
-        new Date(date).toISOString().slice(0, 10) !== date || date > fetchedAt.slice(0, 10) ||
-        !validRate(rate)) continue;
+    if (
+      base !== 'EUR' ||
+      !/^[A-Z]{3}$/.test(code) ||
+      code === 'EUR' ||
+      extra.length ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date ||
+      date > fetchedAt.slice(0, 10) ||
+      !validRate(rate)
+    )
+      continue;
     if (quotes[code]) throw new RateUnavailable();
     quotes[code] = { date, rate };
   }
@@ -80,7 +93,10 @@ export async function loadExchangeRates(online: boolean): Promise<ExchangeRates>
       const fetchedAt = new Date().toISOString();
       const rates = parseRates(csv, fetchedAt);
       // Cache the exact published values and retrieval metadata before using them.
-      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify({ source: RATE_SOURCE, fetchedAt, csv }));
+      await AsyncStorage.setItem(
+        CACHE_KEY,
+        JSON.stringify({ source: RATE_SOURCE, fetchedAt, csv })
+      );
       return rates;
     } catch {
       // Fall back only to dated cached data. Per-quote expiry is checked below.
@@ -131,9 +147,12 @@ export function makeConverter({ currency, rates }: Conversion) {
 }
 
 // Retain only the observations needed to reproduce this specific report.
-export function usedRates({currency, rates}: Conversion, sources: string[]) {
+export function usedRates({ currency, rates }: Conversion, sources: string[]) {
   const codes = Array.from(new Set([...sources, currency])).sort();
-  return codes.filter(code => code !== 'EUR').map(code => ({
-    code, ...quoteFor(rates, code)
-  }));
+  return codes
+    .filter((code) => code !== 'EUR')
+    .map((code) => ({
+      code,
+      ...quoteFor(rates, code),
+    }));
 }

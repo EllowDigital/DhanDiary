@@ -22,10 +22,24 @@ const columnDefinitions = {
 // with multiple local IDs for one remote ID. Keep the source intact. Never
 // guess which duplicate is authoritative or replace newer transactions.
 async function importLegacyEntries(db: DatabaseClient) {
-  const columns = await db.getAllAsync<{name: string}>('PRAGMA table_info(local_entries)');
+  const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(local_entries)');
   const names = new Set(columns.map((column) => column.name));
-  const required = ['local_id','remote_id','user_id','type','amount','category','note',
-    'date','currency','created_at','updated_at','is_synced','is_deleted','need_sync'];
+  const required = [
+    'local_id',
+    'remote_id',
+    'user_id',
+    'type',
+    'amount',
+    'category',
+    'note',
+    'date',
+    'currency',
+    'created_at',
+    'updated_at',
+    'is_synced',
+    'is_deleted',
+    'need_sync',
+  ];
   if (!required.every((name) => names.has(name))) return;
 
   await db.runAsync(`WITH originals AS (
@@ -62,9 +76,9 @@ async function expandFinanceSchema(db: DatabaseClient) {
     need_sync INTEGER NOT NULL DEFAULT 0, created_at TEXT, updated_at INTEGER, deleted_at TEXT,
     category_id TEXT, amount_minor TEXT, amount_scale INTEGER
   )`);
-  const columns = await db.getAllAsync<{name: string}>('PRAGMA table_info(transactions)');
+  const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(transactions)');
   const names = new Set(columns.map((column) => column.name));
-  if (!['id','user_id','type','amount'].every((name) => names.has(name))) {
+  if (!['id', 'user_id', 'type', 'amount'].every((name) => names.has(name))) {
     throw new Error('Unrecognized transaction schema. No changes were saved.');
   }
   // All identifiers and definitions are constants. Never normalize dates or
@@ -105,18 +119,23 @@ const migrations = [expandFinanceSchema];
 
 export async function runMigrations() {
   await atomic(async (db) => {
-    await db.runAsync('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT)');
-    const row = await db.getFirstAsync<{value:string}>(
-      'SELECT value FROM meta WHERE key = ?', [versionKey]
+    await db.runAsync(
+      'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT)'
     );
+    const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM meta WHERE key = ?', [
+      versionKey,
+    ]);
     const current = Number(row?.value ?? 0);
     if (!Number.isInteger(current) || current < 0 || current > migrations.length) {
       throw new Error('Unsupported local database version.');
     }
     for (let index = current; index < migrations.length; index++) {
       await migrations[index](db);
-      await db.runAsync(`INSERT INTO meta(key,value) VALUES (?,?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [versionKey, String(index + 1)]);
+      await db.runAsync(
+        `INSERT INTO meta(key,value) VALUES (?,?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [versionKey, String(index + 1)]
+      );
     }
   });
 }

@@ -18,15 +18,19 @@ export interface CategoryRow {
   server_version: number;
   need_sync: number;
 }
-type CategoryInput = Pick<CategoryRow,'user_id'|'name'|'type'> & Partial<CategoryRow>;
+type CategoryInput = Pick<CategoryRow, 'user_id' | 'name' | 'type'> & Partial<CategoryRow>;
 
 const key = (name: string) => name.trim().normalize('NFC').toLowerCase();
 const seedId = (type: CategoryType, name: string) => 'legacy:' + type + ':' + key(name);
 const table = 'finance_categories';
 
 function validate(row: CategoryRow) {
-  if (!row.user_id || !row.id || row.id.length > 150 ||
-      (row.type !== 'income' && row.type !== 'expense')) {
+  if (
+    !row.user_id ||
+    !row.id ||
+    row.id.length > 150 ||
+    (row.type !== 'income' && row.type !== 'expense')
+  ) {
     throw new Error('Invalid category.');
   }
   validateCustomCategory(row.name);
@@ -46,8 +50,20 @@ async function store(db: DatabaseClient, row: CategoryRow) {
        name=excluded.name, name_key=excluded.name_key, icon=excluded.icon, color=excluded.color,
        archived_at=excluded.archived_at, updated_at=excluded.updated_at,
        server_version=excluded.server_version, need_sync=excluded.need_sync`,
-    [row.user_id,row.id,row.type,row.name,key(row.name),row.icon,row.color,row.archived_at,
-      row.created_at,row.updated_at,row.server_version,row.need_sync]
+    [
+      row.user_id,
+      row.id,
+      row.type,
+      row.name,
+      key(row.name),
+      row.icon,
+      row.color,
+      row.archived_at,
+      row.created_at,
+      row.updated_at,
+      row.server_version,
+      row.need_sync,
+    ]
   );
 }
 
@@ -59,7 +75,7 @@ export async function seedCategories(userId: string, names: readonly string[] = 
   await atomic(async (db) => {
     const seedKey = 'category_seed:' + userId;
     if (await db.getFirstAsync('SELECT value FROM meta WHERE key = ?', [seedKey])) return;
-    const labels = await db.getAllAsync<{type: CategoryType;name:string}>(
+    const labels = await db.getAllAsync<{ type: CategoryType; name: string }>(
       `SELECT type,name FROM categories WHERE user_id = ? AND name IS NOT NULL
        UNION SELECT type,category FROM transactions WHERE user_id = ? AND category IS NOT NULL`,
       [userId, userId]
@@ -67,9 +83,9 @@ export async function seedCategories(userId: string, names: readonly string[] = 
     const now = Date.now();
     const iso = new Date(now).toISOString();
     const seen = new Set<string>();
-    for (const type of ['income','expense'] as const) {
+    for (const type of ['income', 'expense'] as const) {
       const saved = labels.filter((item) => item.type === type).map((item) => item.name);
-      for (const label of [...ALLOWED_CATEGORIES,...names,...saved]) {
+      for (const label of [...ALLOWED_CATEGORIES, ...names, ...saved]) {
         let name: string;
         try {
           name = validateCustomCategory(label.normalize('NFC'));
@@ -85,7 +101,7 @@ export async function seedCategories(userId: string, names: readonly string[] = 
           `INSERT INTO finance_categories
             (user_id,id,type,name,name_key,created_at,updated_at)
            VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-          [userId,id,type,name,key(name),iso,now]
+          [userId, id, type, name, key(name), iso, now]
         );
       }
     }
@@ -96,28 +112,35 @@ export async function seedCategories(userId: string, names: readonly string[] = 
 export async function getCategories(userId: string) {
   await initDB();
   return getAllAsync<CategoryRow>(
-    'SELECT * FROM finance_categories WHERE user_id = ? ORDER BY type, name_key', [userId]
+    'SELECT * FROM finance_categories WHERE user_id = ? ORDER BY type, name_key',
+    [userId]
   );
 }
 
 export async function getUnsyncedCategories(userId: string) {
   await initDB();
   return getAllAsync<CategoryRow>(
-    'SELECT * FROM finance_categories WHERE user_id = ? AND need_sync = 1 ORDER BY updated_at, id', [userId]
+    'SELECT * FROM finance_categories WHERE user_id = ? AND need_sync = 1 ORDER BY updated_at, id',
+    [userId]
   );
 }
 
 const byId = (db: DatabaseClient, userId: string, id: string) =>
-  db.getFirstAsync<CategoryRow>('SELECT * FROM finance_categories WHERE user_id=? AND id=?', [userId,id]);
+  db.getFirstAsync<CategoryRow>('SELECT * FROM finance_categories WHERE user_id=? AND id=?', [
+    userId,
+    id,
+  ]);
 
 const duplicate = (db: DatabaseClient, row: CategoryRow) =>
-  db.getFirstAsync('SELECT id FROM finance_categories WHERE user_id=? AND type=? AND name_key=? AND id<>?',
-    [row.user_id,row.type,key(row.name),row.id]);
+  db.getFirstAsync(
+    'SELECT id FROM finance_categories WHERE user_id=? AND type=? AND name_key=? AND id<>?',
+    [row.user_id, row.type, key(row.name), row.id]
+  );
 
 export async function saveCategory(input: CategoryInput): Promise<CategoryRow> {
   await initDB();
   return atomic(async (db) => {
-    const old = input.id ? await byId(db,input.user_id,input.id) : null;
+    const old = input.id ? await byId(db, input.user_id, input.id) : null;
     if (input.id && (!old || old.type !== input.type)) throw new Error('Category not found.');
     if (old && input.updated_at != null && input.updated_at !== old.updated_at) {
       throw new Error('Category changed. Refresh before editing.');
@@ -128,14 +151,17 @@ export async function saveCategory(input: CategoryInput): Promise<CategoryRow> {
       user_id: input.user_id,
       type: input.type,
       name: validateCustomCategory(input.name.normalize('NFC')),
-      icon: input.icon === undefined ? old?.icon ?? null : input.icon,
-      color: input.color === undefined ? old?.color ?? null : input.color,
-      archived_at: input.archived_at === undefined ? old?.archived_at ?? null : input.archived_at,
+      icon: input.icon === undefined ? (old?.icon ?? null) : input.icon,
+      color: input.color === undefined ? (old?.color ?? null) : input.color,
+      archived_at: input.archived_at === undefined ? (old?.archived_at ?? null) : input.archived_at,
       created_at: old?.created_at ?? new Date(now).toISOString(),
-      updated_at: now, server_version: old?.server_version ?? 0, need_sync: 1,
+      updated_at: now,
+      server_version: old?.server_version ?? 0,
+      need_sync: 1,
     };
     validate(row);
-    if (await duplicate(db, row)) throw new Error('A category with this name already exists, possibly archived.');
+    if (await duplicate(db, row))
+      throw new Error('A category with this name already exists, possibly archived.');
     await store(db, row);
     return row;
   });
@@ -150,20 +176,24 @@ export async function upsertCategoryFromRemote(row: CategoryRow): Promise<MergeR
   validateVersion(row);
   await initDB();
   return atomic(async (db) => {
-    const old = await byId(db, row.user_id,row.id);
+    const old = await byId(db, row.user_id, row.id);
     if (old) {
       if (old.type !== row.type) return 'conflict';
       if (old.server_version > row.server_version) return 'unchanged';
       // A fresh device has the same deterministic defaults before its first
       // pull. Only pristine seeds may yield to renamed/archived remote choices.
-      const seed = old.id === seedId(old.type,old.name) && old.icon == null && old.color == null &&
+      const seed =
+        old.id === seedId(old.type, old.name) &&
+        old.icon == null &&
+        old.color == null &&
         old.archived_at == null &&
-        (!old.need_sync || (old.server_version === 0 && old.updated_at === Date.parse(old.created_at)));
+        (!old.need_sync ||
+          (old.server_version === 0 && old.updated_at === Date.parse(old.created_at)));
       if (old.server_version === row.server_version && !seed) return 'unchanged';
       if (old.need_sync && !seed) return 'conflict';
     }
     if (await duplicate(db, row)) return 'conflict';
-    await store(db, {...row,need_sync:0});
+    await store(db, { ...row, need_sync: 0 });
     return 'applied';
   });
 }

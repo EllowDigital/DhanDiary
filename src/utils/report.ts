@@ -47,7 +47,13 @@ export function reportAmount(item: ReportItem) {
 }
 
 type Balance = { currency: string; category?: string; income: bigint; expense: bigint };
-function increment(map: Map<string, Balance>, currency: string, income: boolean, units: bigint, category?: string) {
+function increment(
+  map: Map<string, Balance>,
+  currency: string,
+  income: boolean,
+  units: bigint,
+  category?: string
+) {
   const key = category == null ? currency : currency + '/' + category;
   const row = map.get(key) ?? { currency, category, income: 0n, expense: 0n };
   if (income) row.income += units;
@@ -56,17 +62,21 @@ function increment(map: Map<string, Balance>, currency: string, income: boolean,
 }
 
 function balances(map: Map<string, Balance>) {
-  return Array.from(map.values()).sort((a, b) =>
-    a.currency.localeCompare(b.currency) || (a.category ?? '').localeCompare(b.category ?? '')
-  ).map(({currency, category, income, expense}) => {
-    const scale = currencyScale(currency);
-    return {
-      category, currency,
-      income: minorUnitsToDecimal(income, scale),
-      expense: minorUnitsToDecimal(expense, scale),
-      net: minorUnitsToDecimal(income - expense, scale),
-    };
-  });
+  return Array.from(map.values())
+    .sort(
+      (a, b) =>
+        a.currency.localeCompare(b.currency) || (a.category ?? '').localeCompare(b.category ?? '')
+    )
+    .map(({ currency, category, income, expense }) => {
+      const scale = currencyScale(currency);
+      return {
+        category,
+        currency,
+        income: minorUnitsToDecimal(income, scale),
+        expense: minorUnitsToDecimal(expense, scale),
+        net: minorUnitsToDecimal(income - expense, scale),
+      };
+    });
 }
 
 export const buildReport = (data: readonly ReportItem[], options: ReportOptions) => {
@@ -90,7 +100,8 @@ export const buildReport = (data: readonly ReportItem[], options: ReportOptions)
       const estimate = convert(units, currency);
       const target = conversion.currency;
       increment(estimates, target, income, estimate);
-      if (options.groupBy === 'category') increment(estimatedCategories, target, income, estimate, category);
+      if (options.groupBy === 'category')
+        increment(estimatedCategories, target, income, estimate, category);
       convertedAmount = minorUnitsToDecimal(estimate, currencyScale(target));
     }
     // Whitelist public fields. Never include user IDs, sync state, or hidden notes.
@@ -98,7 +109,7 @@ export const buildReport = (data: readonly ReportItem[], options: ReportOptions)
       date: date.format('YYYY-MM-DD'),
       type: income ? 'income' : 'expense',
       category,
-      note: options.includeNotes === false ? undefined : entry.note ?? undefined,
+      note: options.includeNotes === false ? undefined : (entry.note ?? undefined),
       amount: minorUnitsToDecimal(units, currencyScale(currency)),
       currency,
       created_at: created.isValid() ? created.format('YYYY-MM-DD HH:mm:ss') : undefined,
@@ -107,7 +118,9 @@ export const buildReport = (data: readonly ReportItem[], options: ReportOptions)
     });
   }
   return {
-    rows, totals: balances(totals), categories: balances(categories),
+    rows,
+    totals: balances(totals),
+    categories: balances(categories),
     conversion: conversion && {
       currency: conversion.currency,
       source: conversion.rates.source,
@@ -116,7 +129,7 @@ export const buildReport = (data: readonly ReportItem[], options: ReportOptions)
       quotes: usedRates(conversion, Array.from(totals.keys())),
       totals: balances(estimates),
       categories: balances(estimatedCategories),
-    }
+    },
   };
 };
 export type Report = ReturnType<typeof buildReport>;

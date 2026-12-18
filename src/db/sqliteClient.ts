@@ -31,7 +31,10 @@ function enqueue<T>(task: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T>
       throw error;
     }
   });
-  queued = next.then(() => undefined, () => undefined);
+  queued = next.then(
+    () => undefined,
+    () => undefined
+  );
   return next;
 }
 
