@@ -135,23 +135,18 @@
     "utf-8-validate@6.1.0": true
   },
   "overrides": {
-    "@solana/web3.js": {
-      "jayson": "5.1.0"
-    },
-    "@expo/fingerprint": {
-      "minimatch": "11.0.13"
-    },
+    "minimatch": "11.0.19",
     "depcheck": {
       "minimatch": "6.2.3"
+    },
+    "@solana/web3.js": {
+      "jayson": "5.1.0"
     },
     "css-select": {
       "css-what": "8.1.0"
     },
     "babel-plugin-istanbul": {
       "test-exclude": "8.0.0"
-    },
-    "test-exclude": {
-      "minimatch": "11.0.13"
     },
     "glob": "15.0.5"
   }
