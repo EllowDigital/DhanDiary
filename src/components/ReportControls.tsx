@@ -8,7 +8,12 @@ import { useEntries } from '../hooks/useEntries';
 import { useFinancePreferences } from '../hooks/useFinancePreferences';
 import { useInternetStatus } from '../hooks/useInternetStatus';
 import { indexLedger, type Ledger } from '../services/aggregates';
-import { loadExchangeRates, RateUnavailable, REFRESH_AFTER, usedRates } from '../utils/exchangeRates';
+import {
+  loadExchangeRates,
+  RateUnavailable,
+  REFRESH_AFTER,
+  usedRates,
+} from '../utils/exchangeRates';
 import { colors } from '../utils/design';
 import type { CategoryRow } from '../db/categories';
 
@@ -20,14 +25,20 @@ export type ReportProps = {
 };
 
 export function ReportFrame({
-  title, screen: Screen,
-}: { title: string; screen: React.ComponentType<ReportProps> }) {
+  title,
+  screen: Screen,
+}: {
+  title: string;
+  screen: React.ComponentType<ReportProps>;
+}) {
   const { ownerId, ready, error, preferences, categories } = useFinancePreferences();
   return (
     <SafeAreaView style={styles.frame} edges={['top', 'left', 'right']}>
       <ScreenHeader title={title} useSafeAreaPadding={false} />
       {error ? (
-        <Text style={styles.error}>Unable to load account settings. Reopen the screen to retry.</Text>
+        <Text style={styles.error}>
+          Unable to load account settings. Reopen the screen to retry.
+        </Text>
       ) : !ready || !ownerId ? (
         <ActivityIndicator accessibilityLabel="Opening account" color={colors.primary} />
       ) : (
@@ -45,7 +56,8 @@ export function ReportFrame({
 
 // An account switch also unmounts any in-flight calculation and share action.
 function AccountReport({
-  screen: Screen, ...props
+  screen: Screen,
+  ...props
 }: Omit<ReportProps, 'ledger'> & { screen: React.ComponentType<ReportProps> }) {
   const { entries, error, isLoading, refetch } = useEntries(props.owner);
   const ledger = useMemo(() => {
@@ -56,20 +68,26 @@ function AccountReport({
     }
   }, [entries, props.owner]);
 
-  if (isLoading) return <ActivityIndicator accessibilityLabel="Reading transactions" color={colors.primary} />;
-  if (error || !ledger) return (
-    <View style={styles.center}>
-      <Text style={styles.error}>Unable to read this account’s transactions.</Text>
-      <Pressable accessibilityRole="button" onPress={() => void refetch()} style={styles.action}>
-        <Text style={styles.link}>Retry</Text>
-      </Pressable>
-    </View>
-  );
+  if (isLoading)
+    return <ActivityIndicator accessibilityLabel="Reading transactions" color={colors.primary} />;
+  if (error || !ledger)
+    return (
+      <View style={styles.center}>
+        <Text style={styles.error}>Unable to read this account’s transactions.</Text>
+        <Pressable accessibilityRole="button" onPress={() => void refetch()} style={styles.action}>
+          <Text style={styles.link}>Retry</Text>
+        </Pressable>
+      </View>
+    );
   return <Screen ledger={ledger} {...props} />;
 }
 
 export function ReportChoices({
-  label, options, selected, onSelect, format,
+  label,
+  options,
+  selected,
+  onSelect,
+  format,
 }: {
   label: string;
   options: readonly string[];
@@ -78,13 +96,19 @@ export function ReportChoices({
   format?: (choice: string) => string;
 }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.options}
+    >
       {options.map((choice) => {
         const active = choice === selected;
         const text = format ? format(choice) : choice;
         return (
           <Pressable
-            key={choice} accessibilityRole="button" accessibilityState={{ selected: active }}
+            key={choice}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
             accessibilityLabel={label + ', ' + text}
             style={[styles.choice, active && styles.active]}
             onPress={() => onSelect(choice)}
@@ -126,7 +150,9 @@ export function useReportConversion(sources: string[], currency: string, locale:
     try {
       return { conversion, quotes: usedRates(conversion, sources) };
     } catch (error) {
-      return { error: error instanceof RateUnavailable ? error.message : new RateUnavailable().message };
+      return {
+        error: error instanceof RateUnavailable ? error.message : new RateUnavailable().message,
+      };
     }
   }, [enabled, currency, sources, query.data, query.isFetching, query.error]);
   const rates = result.conversion?.rates;
@@ -134,37 +160,62 @@ export function useReportConversion(sources: string[], currency: string, locale:
   const controls = available ? (
     <View>
       <Pressable
-        accessibilityRole="checkbox" accessibilityState={{ checked: enabled }}
-        style={styles.check} onPress={() => setEstimate(!estimate)}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: enabled }}
+        style={styles.check}
+        onPress={() => setEstimate(!estimate)}
       >
-        <MaterialIcon name={enabled ? 'check-box' : 'check-box-outline-blank'} size={24} color={colors.primary} />
+        <MaterialIcon
+          name={enabled ? 'check-box' : 'check-box-outline-blank'}
+          size={24}
+          color={colors.primary}
+        />
         <Text style={styles.label}>Estimate in {currency} at current rates</Text>
       </Pressable>
-      {enabled && (result.error ? (
-        <View>
-          <Text accessibilityRole="alert" style={styles.error}>{result.error}</Text>
-          {online && (
-            <Pressable accessibilityRole="button" style={styles.action} onPress={() => {
-              refresh.current = true;
-              void query.refetch();
-            }}>
-              <Text style={styles.link}>Refresh rates</Text>
+      {enabled &&
+        (result.error ? (
+          <View>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {result.error}
+            </Text>
+            {online && (
+              <Pressable
+                accessibilityRole="button"
+                style={styles.action}
+                onPress={() => {
+                  refresh.current = true;
+                  void query.refetch();
+                }}
+              >
+                <Text style={styles.link}>Refresh rates</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : rates ? (
+          <View>
+            <Text style={styles.note}>
+              Frankfurter · {rates.cached ? 'Cached' : 'Retrieved'}{' '}
+              {new Date(rates.fetchedAt).toLocaleString(locale)}. Each transaction is rounded
+              separately.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              style={styles.action}
+              onPress={() => setExpanded(!expanded)}
+            >
+              <Text style={styles.link}>{expanded ? 'Hide' : 'View'} reference rates</Text>
             </Pressable>
-          )}
-        </View>
-      ) : rates ? (
-        <View>
-          <Text style={styles.note}>
-            Frankfurter · {rates.cached ? 'Cached' : 'Retrieved'} {new Date(rates.fetchedAt).toLocaleString(locale)}. Each transaction is rounded separately.
-          </Text>
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.action} onPress={() => setExpanded(!expanded)}>
-            <Text style={styles.link}>{expanded ? 'Hide' : 'View'} reference rates</Text>
-          </Pressable>
-          {expanded && result.quotes?.map(({ code, date, rate }) => (
-            <Text key={code} style={styles.note}>1 EUR = {rate} {code} · {date}</Text>
-          ))}
-        </View>
-      ) : <ActivityIndicator accessibilityLabel="Checking rates" color={colors.primary} />)}
+            {expanded &&
+              result.quotes?.map(({ code, date, rate }) => (
+                <Text key={code} style={styles.note}>
+                  1 EUR = {rate} {code} · {date}
+                </Text>
+              ))}
+          </View>
+        ) : (
+          <ActivityIndicator accessibilityLabel="Checking rates" color={colors.primary} />
+        ))}
     </View>
   ) : null;
   return { controls, conversion: result.conversion, pending: enabled && !rates, enabled };
@@ -176,8 +227,13 @@ const styles = StyleSheet.create({
   error: { color: '#B91C1C', paddingVertical: 8, fontWeight: '600', textAlign: 'center' },
   options: { flexDirection: 'row', gap: 8, paddingVertical: 4 },
   choice: {
-    borderRadius: 18, minHeight: 44, justifyContent: 'center', paddingHorizontal: 16,
-    borderColor: colors.border, borderWidth: 1, backgroundColor: colors.card,
+    borderRadius: 18,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderColor: colors.border,
+    borderWidth: 1,
+    backgroundColor: colors.card,
   },
   active: { borderColor: colors.primary, backgroundColor: colors.primary },
   choiceText: { fontSize: 14, fontWeight: '600', color: colors.strongMuted },

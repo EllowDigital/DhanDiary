@@ -26,7 +26,11 @@ export async function acknowledge(
   ack: Ack
 ): Promise<boolean> {
   validateVersion(ack);
-  if (!local.user_id || ack.id !== local.id || ack.server_version < Number(local.server_version ?? 0)) {
+  if (
+    !local.user_id ||
+    ack.id !== local.id ||
+    ack.server_version < Number(local.server_version ?? 0)
+  ) {
     throw new Error('Unexpected sync acknowledgement.');
   }
   const status =
@@ -44,8 +48,10 @@ export async function acknowledge(
       [ack.server_version, ack.updated_at, ...keys, local.updated_at]
     );
     if (result.changes) return true;
-    await db.runAsync(`UPDATE ${table} SET server_version = ? WHERE ${where}`,
-      [ack.server_version, ...keys]);
+    await db.runAsync(`UPDATE ${table} SET server_version = ? WHERE ${where}`, [
+      ack.server_version,
+      ...keys,
+    ]);
     return false;
   });
 }

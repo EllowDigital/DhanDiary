@@ -38,7 +38,8 @@ export const reportDate = (input: ReportItem['date']) => {
     typeof input === 'string' &&
     /^\d{4}-\d\d-\d\d$/.test(input) &&
     date.format('YYYY-MM-DD') !== input
-  ) return dayjs(NaN);
+  )
+    return dayjs(NaN);
   return date;
 };
 

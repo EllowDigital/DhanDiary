@@ -174,9 +174,11 @@ async function pushRows(db, owner, spec, incoming) {
     .filter((key) => key !== 'id' && !(spec === categories && key === 'type'))
     // Mobile dates have millisecond precision. Preserve sub-millisecond legacy
     // timestamps when editing a note or another unrelated field.
-    .map((key) => key === 'date'
-      ? "date = CASE WHEN date_trunc('milliseconds', existing.date) = EXCLUDED.date THEN existing.date ELSE EXCLUDED.date END"
-      : key + ' = EXCLUDED.' + key)
+    .map((key) =>
+      key === 'date'
+        ? "date = CASE WHEN date_trunc('milliseconds', existing.date) = EXCLUDED.date THEN existing.date ELSE EXCLUDED.date END"
+        : key + ' = EXCLUDED.' + key
+    )
     .join(', ');
   const { rows: written } = await db.query(
     `INSERT INTO ${table} AS existing (user_id, ${keys.join(', ')}, created_at, server_version)
@@ -225,7 +227,7 @@ async function financeRequest(db, clerkId, action, input, provision) {
   try {
     await db.query("SET LOCAL statement_timeout = '15s'");
     await db.query("SET LOCAL lock_timeout = '5s'");
-    await db.query("SET LOCAL search_path = pg_catalog, pg_temp");
+    await db.query('SET LOCAL search_path = pg_catalog, pg_temp');
     await db.query("SET LOCAL TIME ZONE 'UTC'");
     const owner = await userFor(db, clerkId, action === 'session' ? provision : null);
     let result;

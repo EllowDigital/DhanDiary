@@ -28,9 +28,7 @@ export type LocalEntry = {
 export function dateAsIso(value: string | number | null | undefined): string | null {
   if (value == null || value === '') return null;
   const raw = String(value);
-  const time = /^\d+$/.test(raw)
-    ? Number(raw) * (raw.length === 10 ? 1000 : 1)
-    : Date.parse(raw);
+  const time = /^\d+$/.test(raw) ? Number(raw) * (raw.length === 10 ? 1000 : 1) : Date.parse(raw);
   const date = new Date(time);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }

@@ -1,6 +1,11 @@
 import { validateCustomCategory } from '../constants/categories';
 import { notifyEntriesChanged } from '../utils/dbEvents';
-import { currencyScale, entryMinorUnits, legacyCurrency, minorUnitsToDecimal } from '../utils/money';
+import {
+  currencyScale,
+  entryMinorUnits,
+  legacyCurrency,
+  minorUnitsToDecimal,
+} from '../utils/money';
 import { initDB } from './sqlite';
 import { atomic, getAllAsync, getFirstAsync, type DatabaseClient } from './sqliteClient';
 import { acknowledge, validateVersion, type Ack, type MergeResult } from './syncState';
@@ -145,10 +150,22 @@ async function localCategory(db: DatabaseClient, input: Input, old?: Transaction
 // Both local changes and pulls use a single owner-scoped write inside atomic().
 async function store(db: DatabaseClient, row: TransactionRow, update: boolean) {
   const values = [
-    row.amount, row.amount_minor ?? null, row.amount_scale ?? null, row.currency,
-    row.type, row.category ?? null, row.category_id ?? null, row.note ?? null, row.date,
-    row.updated_at, row.deleted_at ?? null, row.server_version, row.sync_status, row.need_sync,
-    row.user_id, row.id,
+    row.amount,
+    row.amount_minor ?? null,
+    row.amount_scale ?? null,
+    row.currency,
+    row.type,
+    row.category ?? null,
+    row.category_id ?? null,
+    row.note ?? null,
+    row.date,
+    row.updated_at,
+    row.deleted_at ?? null,
+    row.server_version,
+    row.sync_status,
+    row.need_sync,
+    row.user_id,
+    row.id,
   ];
   if (update) {
     return db.runAsync(
@@ -220,7 +237,9 @@ export async function updateTransaction(input: Input): Promise<TransactionRow> {
     const hasAmount = input.amount != null || input.amount_minor != null;
     if (currencyChanged && !hasAmount) throw new Error('Enter an amount in the selected currency.');
     // A partial metadata edit never round-trips an exact amount through REAL.
-    const moneyChanged = currencyChanged || input.amount_minor != null ||
+    const moneyChanged =
+      currencyChanged ||
+      input.amount_minor != null ||
       (input.amount != null && input.amount !== old.amount);
     const updated: TransactionRow = {
       ...old,
@@ -270,9 +289,12 @@ export async function upsertTransactionFromRemote(
 ): Promise<MergeResult> {
   requireOwner(input.user_id);
   validateVersion(input);
-  if (!input.currency || typeof input.created_at !== 'string' ||
-      !Number.isFinite(Date.parse(input.created_at)) ||
-      (input.deleted_at != null && !Number.isFinite(Date.parse(input.deleted_at)))) {
+  if (
+    !input.currency ||
+    typeof input.created_at !== 'string' ||
+    !Number.isFinite(Date.parse(input.created_at)) ||
+    (input.deleted_at != null && !Number.isFinite(Date.parse(input.deleted_at)))
+  ) {
     throw new Error('Invalid remote transaction.');
   }
   const row: TransactionRow = {
@@ -295,8 +317,12 @@ export async function upsertTransactionFromRemote(
       if (row.server_version === version) {
         // An initial historical pull may supply exact amounts at the same
         // version. Only add metadata when the compatibility value agrees.
-        if (old.amount_minor == null && old.amount === row.amount &&
-            legacyCurrency(old.currency) === row.currency && old.type === row.type) {
+        if (
+          old.amount_minor == null &&
+          old.amount === row.amount &&
+          legacyCurrency(old.currency) === row.currency &&
+          old.type === row.type
+        ) {
           await db.runAsync(
             'UPDATE transactions SET amount_minor=?, amount_scale=? WHERE user_id=? AND id=?',
             [row.amount_minor, row.amount_scale, row.user_id, row.id]

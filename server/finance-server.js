@@ -136,13 +136,22 @@ async function start() {
     .map((party) => party.trim())
     .filter(Boolean);
   const connectionString = process.env.FINANCE_DATABASE_URL;
-  if (!secretKey || !issuer?.startsWith('https://') || new URL(issuer).origin !== issuer ||
-      !connectionString)
+  if (
+    !secretKey ||
+    !issuer?.startsWith('https://') ||
+    new URL(issuer).origin !== issuer ||
+    !connectionString
+  )
     throw new Error('Missing server configuration');
   const endpoint = new URL(connectionString);
-  if (!['postgres:', 'postgresql:'].includes(endpoint.protocol) ||
-      !endpoint.hostname.endsWith('.neon.tech') || !endpoint.username ||
-      !endpoint.password || !endpoint.pathname.slice(1)) throw new Error('Invalid Neon URL');
+  if (
+    !['postgres:', 'postgresql:'].includes(endpoint.protocol) ||
+    !endpoint.hostname.endsWith('.neon.tech') ||
+    !endpoint.username ||
+    !endpoint.password ||
+    !endpoint.pathname.slice(1)
+  )
+    throw new Error('Invalid Neon URL');
   const clerk = createClerkClient({ secretKey });
   const pool = new Pool({ connectionString, max: 8, connectionTimeoutMillis: 10000 });
   pool.on('error', () => console.error('Database connection interrupted.'));
