@@ -6,7 +6,7 @@ import { currencyScale } from './money';
 export const RATE_SOURCE = 'https://api.frankfurter.dev/v2/rates.csv';
 const CACHE_KEY = 'fx.frankfurter.v2.eur';
 const DAY = 86_400_000;
-const REFRESH_AFTER = 6 * 3_600_000;
+export const REFRESH_AFTER = 6 * 3_600_000;
 const MAX_AGE = 7 * DAY;
 
 type Quote = { date: string; rate: string };
@@ -69,7 +69,7 @@ const recent = (when: string, now = Date.now()) => {
   return age >= 0 && age <= MAX_AGE;
 };
 
-export async function loadExchangeRates(online: boolean): Promise<ExchangeRates> {
+export async function loadExchangeRates(online: boolean, refresh = false): Promise<ExchangeRates> {
   let prior: ExchangeRates | undefined;
   try {
     const raw = await AsyncStorage.getItem(CACHE_KEY);
@@ -77,7 +77,7 @@ export async function loadExchangeRates(online: boolean): Promise<ExchangeRates>
       const { source, fetchedAt, csv } = JSON.parse(raw);
       if (source === RATE_SOURCE && recent(fetchedAt)) {
         prior = parseRates(csv, fetchedAt, true);
-        if (Date.now() - Date.parse(fetchedAt) < REFRESH_AFTER) return prior;
+        if (!refresh && Date.now() - Date.parse(fetchedAt) < REFRESH_AFTER) return prior;
       }
     }
   } catch {
@@ -92,6 +92,8 @@ export async function loadExchangeRates(online: boolean): Promise<ExchangeRates>
       const csv = await response.text();
       const fetchedAt = new Date().toISOString();
       const rates = parseRates(csv, fetchedAt);
+      if (!Object.values(rates.quotes).some(({ date }) => recent(date)))
+        throw new RateUnavailable();
       // Cache the exact published values and retrieval metadata before using them.
       await AsyncStorage.setItem(
         CACHE_KEY,
@@ -121,6 +123,7 @@ function quoteFor(rates: ExchangeRates, currency: string): Quote {
 // per transaction to nearest destination minor unit (ties away from zero).
 export function makeConverter({ currency, rates }: Conversion) {
   if (rates.source !== RATE_SOURCE || !recent(rates.fetchedAt)) throw new RateUnavailable();
+  const targetScale = currencyScale(currency);
   const ratios = new Map<string, { numerator: bigint; denominator: bigint }>();
   const parts = (code: string) => {
     if (code === 'EUR') return [1n, 1n] as const;
@@ -135,7 +138,7 @@ export function makeConverter({ currency, rates }: Conversion) {
       const [a, b] = parts(source);
       const [c, d] = parts(currency);
       ratio = {
-        numerator: c * b * 10n ** BigInt(currencyScale(currency)),
+        numerator: c * b * 10n ** BigInt(targetScale),
         denominator: a * d * 10n ** BigInt(currencyScale(source)),
       };
       ratios.set(source, ratio);
@@ -148,6 +151,8 @@ export function makeConverter({ currency, rates }: Conversion) {
 
 // Retain only the observations needed to reproduce this specific report.
 export function usedRates({ currency, rates }: Conversion, sources: string[]) {
+  if (!sources.some((code) => code !== currency)) return [];
+  if (rates.source !== RATE_SOURCE || !recent(rates.fetchedAt)) throw new RateUnavailable();
   const codes = Array.from(new Set([...sources, currency])).sort();
   return codes
     .filter((code) => code !== 'EUR')

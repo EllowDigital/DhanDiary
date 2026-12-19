@@ -4,10 +4,11 @@ import { Conversion, makeConverter, usedRates } from './exchangeRates';
 import { isExpense, isIncome } from './transactionType';
 
 export type ReportItem = {
-  date: string | number | Date;
+  date?: string | number | Date | null;
   type: string;
   category?: string | null;
-  amount: number;
+  category_id?: string | null;
+  amount: number | string;
   currency?: string | null;
   amount_minor?: string | null;
   amount_scale?: number | null;
@@ -24,7 +25,7 @@ export type ReportOptions = {
   includeNotes?: boolean;
 };
 
-export const reportDate = (input: ReportItem['date'] | null | undefined) => {
+export const reportDate = (input: ReportItem['date']) => {
   if (input == null || input === '') return dayjs(NaN);
   if (typeof input === 'number' || (typeof input === 'string' && /^-?\d+$/.test(input))) {
     const n = Number(input);
@@ -32,7 +33,13 @@ export const reportDate = (input: ReportItem['date'] | null | undefined) => {
   }
   // Treat date-only records as local calendar dates. Zoned timestamps are
   // normalized to the same local day as the report's inclusive date filter.
-  return dayjs(input);
+  const date = dayjs(input);
+  if (
+    typeof input === 'string' &&
+    /^\d{4}-\d\d-\d\d$/.test(input) &&
+    date.format('YYYY-MM-DD') !== input
+  ) return dayjs(NaN);
+  return date;
 };
 
 export function reportAmount(item: ReportItem) {
@@ -125,6 +132,8 @@ export const buildReport = (data: readonly ReportItem[], options: ReportOptions)
       currency: conversion.currency,
       source: conversion.rates.source,
       fetchedAt: conversion.rates.fetchedAt,
+      cached: conversion.rates.cached,
+      method: 'Current reference rates. Round each transaction to the nearest minor unit, half up.',
       base: 'EUR',
       quotes: usedRates(conversion, Array.from(totals.keys())),
       totals: balances(estimates),

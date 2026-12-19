@@ -12,7 +12,7 @@ export interface AggregationOptions {
 
 const BATCH_SIZE = 1000;
 const STAT_SAMPLES = 10000;
-type Category = { units: bigint; count: number };
+type Category = { units: bigint; count: number; id?: string | null };
 
 function rank(map: Map<string, Category>, decimal: (units: bigint) => string) {
   const categories = [...map.entries()].sort(([, a], [, b]) =>
@@ -20,8 +20,10 @@ function rank(map: Map<string, Category>, decimal: (units: bigint) => string) {
   );
   if (categories.length > 5) {
     const rest = categories.splice(4);
+    let label = 'Other categories';
+    while (map.has(label)) label += ' ·';
     categories.push([
-      'Other categories',
+      label,
       rest.reduce(
         (total, [, item]) => ({
           units: total.units + item.units,
@@ -33,6 +35,7 @@ function rank(map: Map<string, Category>, decimal: (units: bigint) => string) {
   }
   return categories.map(([name, item]) => ({
     name,
+    id: item.id,
     count: item.count,
     amount: decimal(item.units),
     value: Number(decimal(item.units)),
@@ -89,7 +92,10 @@ class AnalyticsCore {
     const { category, income, units } = reportAmount(entry);
     const value = this.convert ? this.convert(units, code) : units;
     const map = income ? this.incomeCategories : this.expenseCategories;
-    const current = map.get(category) ?? { units: 0n, count: 0 };
+    // Group by the original label. Never borrow a color from a different
+    // category that happened to receive the same name after a rename.
+    const current = map.get(category) ?? { units: 0n, count: 0, id: entry.category_id };
+    if (current.id !== entry.category_id) current.id = null;
     current.units += value;
     current.count++;
     map.set(category, current);
@@ -181,7 +187,7 @@ class AnalyticsCore {
 export type StatResult = ReturnType<AnalyticsCore['finalize']>;
 
 export const aggregateFromPages = async (
-  pages: AsyncIterable<ReportItem[]> | Iterable<ReportItem[]>,
+  pages: AsyncIterable<readonly ReportItem[]> | Iterable<readonly ReportItem[]>,
   start: dayjs.Dayjs,
   end: dayjs.Dayjs,
   options: AggregationOptions = {}
@@ -201,7 +207,7 @@ export const aggregateFromPages = async (
 };
 
 export const aggregateForRange = (
-  entries: ReportItem[],
+  entries: readonly ReportItem[],
   start: dayjs.Dayjs,
   end: dayjs.Dayjs,
   opts?: AggregationOptions

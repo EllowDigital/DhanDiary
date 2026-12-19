@@ -1,11 +1,13 @@
 const { Buffer } = require('node:buffer');
 const { createServer } = require('node:http');
+const { URL } = require('node:url');
+const { TextDecoder } = require('node:util');
 const { createClerkClient, verifyToken } = require('@clerk/backend');
 const { Pool } = require('@neondatabase/serverless');
 const { ApiError, validate } = require('./finance-validation');
 const { financeRequest } = require('./finance-store');
 
-function clerkAuth(clerk, { issuer, authorizedParties, secretKey, jwtKey }) {
+function clerkAuth(clerk, { issuer, authorizedParties = [], secretKey, jwtKey }) {
   return {
     async authenticate(header) {
       const match = /^Bearer ([A-Za-z0-9._-]{1,12000})$/i.exec(header || '');
@@ -18,17 +20,22 @@ function clerkAuth(clerk, { issuer, authorizedParties, secretKey, jwtKey }) {
       }
       if (
         claims.iss !== issuer ||
+        typeof claims.sub !== 'string' ||
+        typeof claims.sid !== 'string' ||
         !/^user_[a-zA-Z0-9]+$/.test(claims.sub) ||
         !/^sess_[a-zA-Z0-9]+$/.test(claims.sid) ||
         !Number.isFinite(claims.exp) ||
         claims.exp <= Date.now() / 1000 ||
-        (claims.azp && !authorizedParties.includes(claims.azp)) ||
+        (claims.azp !== undefined && !authorizedParties.includes(claims.azp)) ||
         claims.act ||
         claims.sts === 'pending'
       )
         throw new ApiError(401, 'unauthorized');
       // Validate revocations too. Fail closed if Clerk cannot confirm this session.
-      const session = await clerk.sessions.getSession(claims.sid);
+      const session = await clerk.sessions.getSession(claims.sid).catch((error) => {
+        if (error.status === 404) throw new ApiError(401, 'unauthorized');
+        throw error;
+      });
       if (session.status !== 'active' || session.userId !== claims.sub || session.id !== claims.sid)
         throw new ApiError(401, 'unauthorized');
       return claims.sub;
@@ -38,7 +45,9 @@ function clerkAuth(clerk, { issuer, authorizedParties, secretKey, jwtKey }) {
       if (user.id !== clerkId || user.banned || user.locked) return null;
       const primary = user.emailAddresses.find((item) => item.id === user.primaryEmailAddressId);
       if (primary?.verification?.status !== 'verified') return null;
-      return primary.emailAddress.trim().toLowerCase();
+      const email = primary.emailAddress.trim().toLowerCase();
+      if (!email || email.length > 320 || email.includes('\0')) return null;
+      return email;
     },
   };
 }
@@ -54,7 +63,7 @@ async function readBody(req) {
     chunks.push(chunk);
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
   } catch {
     throw new ApiError(400, 'invalid_request');
   }
@@ -71,6 +80,10 @@ function createFinanceServer(pool, auth) {
       const route = /^\/v1\/finance\/(session|push|pull)$/.exec(req.url);
       if (req.method !== 'POST' || !route) throw new ApiError(404, 'not_found');
       const clerkId = await auth.authenticate(req.headers.authorization);
+      // A token may have refreshed for a different account while a device was
+      // preparing a batch. The extra header can only restrict the session.
+      if (req.headers['x-finance-clerk-id'] !== clerkId)
+        throw new ApiError(403, 'account_mismatch');
       const now = Math.floor(Date.now() / 60000);
       if (minute !== now) {
         minute = now;
@@ -100,6 +113,21 @@ function createFinanceServer(pool, auth) {
   });
 }
 
+async function assertRestrictedRole(db) {
+  const { rows } = await db.query(`SELECT
+    row_security_active('public.finance_categories_v2') AND
+    row_security_active('public.finance_transactions_v2') AND
+    NOT has_schema_privilege('public', 'CREATE') AND
+    NOT has_table_privilege('public.finance_transactions_v2', 'DELETE, TRUNCATE') AND
+    NOT has_table_privilege('public.finance_categories_v2', 'DELETE, TRUNCATE') AND
+    NOT has_table_privilege('public.users', 'DELETE, TRUNCATE') AND
+    NOT has_any_column_privilege('public.users', 'UPDATE') AND
+    NOT has_any_column_privilege('public.transactions', 'SELECT, INSERT, UPDATE') AND
+    NOT has_table_privilege('public.transactions', 'DELETE, TRUNCATE') AND
+    EXISTS (SELECT 1 FROM public.finance_migrations WHERE version = 2) AS restricted`);
+  if (!rows[0]?.restricted) throw new Error('Database isolation required');
+}
+
 async function start() {
   const secretKey = process.env.CLERK_SECRET_KEY;
   const issuer = process.env.CLERK_ISSUER;
@@ -108,15 +136,17 @@ async function start() {
     .map((party) => party.trim())
     .filter(Boolean);
   const connectionString = process.env.FINANCE_DATABASE_URL;
-  if (!secretKey || !issuer?.startsWith('https://') || !connectionString)
+  if (!secretKey || !issuer?.startsWith('https://') || new URL(issuer).origin !== issuer ||
+      !connectionString)
     throw new Error('Missing server configuration');
+  const endpoint = new URL(connectionString);
+  if (!['postgres:', 'postgresql:'].includes(endpoint.protocol) ||
+      !endpoint.hostname.endsWith('.neon.tech') || !endpoint.username ||
+      !endpoint.password || !endpoint.pathname.slice(1)) throw new Error('Invalid Neon URL');
   const clerk = createClerkClient({ secretKey });
   const pool = new Pool({ connectionString, max: 8, connectionTimeoutMillis: 10000 });
   pool.on('error', () => console.error('Database connection interrupted.'));
-  const { rows } = await pool.query(`SELECT
-    row_security_active('public.finance_categories_v2') AND
-    row_security_active('public.finance_transactions_v2') AS restricted`);
-  if (!rows[0]?.restricted) throw new Error('Database isolation required');
+  await assertRestrictedRole(pool);
   const auth = clerkAuth(clerk, { secretKey, issuer, authorizedParties });
   createFinanceServer(pool, auth).listen(Number(process.env.PORT || 4001), '127.0.0.1');
 }
@@ -130,4 +160,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createFinanceServer, clerkAuth };
+module.exports = { createFinanceServer, clerkAuth, assertRestrictedRole };

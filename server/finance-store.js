@@ -64,7 +64,8 @@ async function pull(db, owner, cursor) {
     )
     .join(' UNION ALL ');
   const { rows } = await db.query(
-    `SELECT * FROM (${query}) AS changes ORDER BY revision LIMIT $3`,
+    `SELECT changes.revision::text AS revision, kind, row
+       FROM (${query}) AS changes ORDER BY changes.revision LIMIT $3`,
     [owner, cursor, PAGE_SIZE + 1]
   );
   const result = { categories: [], transactions: [], hasMore: rows.length > PAGE_SIZE, cursor };
@@ -86,6 +87,7 @@ function acknowledgement(row) {
 function unmodifiedSeed(row) {
   return (
     row.server_version === 0 &&
+    row.updated_at === Date.parse(row.created_at) &&
     row.id === 'legacy:' + row.type + ':' + row.name_key &&
     !row.icon &&
     !row.color &&
@@ -121,7 +123,9 @@ async function pushRows(db, owner, spec, incoming) {
       }
       if (
         row.server_version !== old.server_version ||
-        (spec === categories && row.type !== old.type)
+        (spec === categories && row.type !== old.type) ||
+        (spec === transactions && old.deleted_at !== null) ||
+        old.server_version === Number.MAX_SAFE_INTEGER
       )
         conflict(kind, row.id);
     } else if (row.server_version !== 0) {
@@ -168,7 +172,11 @@ async function pushRows(db, owner, spec, incoming) {
   const defs = keys.map((key) => key + ' ' + columns[key]).join(', ');
   const updates = keys
     .filter((key) => key !== 'id' && !(spec === categories && key === 'type'))
-    .map((key) => key + ' = EXCLUDED.' + key)
+    // Mobile dates have millisecond precision. Preserve sub-millisecond legacy
+    // timestamps when editing a note or another unrelated field.
+    .map((key) => key === 'date'
+      ? "date = CASE WHEN date_trunc('milliseconds', existing.date) = EXCLUDED.date THEN existing.date ELSE EXCLUDED.date END"
+      : key + ' = EXCLUDED.' + key)
     .join(', ');
   const { rows: written } = await db.query(
     `INSERT INTO ${table} AS existing (user_id, ${keys.join(', ')}, created_at, server_version)
@@ -191,8 +199,8 @@ async function pushRows(db, owner, spec, incoming) {
 
 async function userFor(db, clerkId, provision) {
   const lookup = 'SELECT id, status FROM public.users WHERE clerk_id = $1';
-  let user = (await db.query(lookup, [clerkId])).rows[0];
-  if (!user && provision) {
+  let { rows } = await db.query(lookup, [clerkId]);
+  if (!rows.length && provision) {
     // Only a verified primary address from Clerk can provision a NEW account.
     // An email match must never grant control of an existing ledger.
     const email = await provision(clerkId);
@@ -200,15 +208,16 @@ async function userFor(db, clerkId, provision) {
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 1))', [email]);
     await db.query(
       `INSERT INTO public.users (clerk_id, email)
-        SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM public.users WHERE lower(email) = $2)
+        SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM public.users WHERE lower(btrim(email)) = $2)
         ON CONFLICT DO NOTHING`,
       [clerkId, email]
     );
-    user = (await db.query(lookup, [clerkId])).rows[0];
-    if (!user) throw new ApiError(409, 'account_link_required');
+    rows = (await db.query(lookup, [clerkId])).rows;
+    if (!rows.length) throw new ApiError(409, 'account_link_required');
   }
-  if (!user || user.status !== 'active') throw new ApiError(403, 'account_unavailable');
-  return user.id;
+  if (rows.length !== 1 || rows[0].status !== 'active')
+    throw new ApiError(403, 'account_unavailable');
+  return rows[0].id;
 }
 
 async function financeRequest(db, clerkId, action, input, provision) {
@@ -216,6 +225,8 @@ async function financeRequest(db, clerkId, action, input, provision) {
   try {
     await db.query("SET LOCAL statement_timeout = '15s'");
     await db.query("SET LOCAL lock_timeout = '5s'");
+    await db.query("SET LOCAL search_path = pg_catalog, pg_temp");
+    await db.query("SET LOCAL TIME ZONE 'UTC'");
     const owner = await userFor(db, clerkId, action === 'session' ? provision : null);
     let result;
     if (action === 'session') {
