@@ -131,8 +131,8 @@
     "@parcel/watcher@2.6.0": true,
     "browser-tabs-lock@1.3.0": true,
     "bufferutil@4.2.0": true,
-    "core-js@3.41.0": true,
-    "utf-8-validate@6.1.0": true
+    "utf-8-validate@6.1.0": true,
+    "core-js@3.47.0": true
   },
   "overrides": {
     "minimatch": "11.0.19",
