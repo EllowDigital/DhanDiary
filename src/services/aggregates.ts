@@ -42,7 +42,12 @@ export function indexLedger(owner: string, entries: readonly OwnedItem[]) {
 
 export type Ledger = ReturnType<typeof indexLedger>;
 
-export function selectPeriod(ledger: Ledger, start?: dayjs.Dayjs, end?: dayjs.Dayjs, category?:string) {
+export function selectPeriod(
+  ledger: Ledger,
+  start?: dayjs.Dayjs,
+  end?: dayjs.Dayjs,
+  category?: string
+) {
   const from = start?.startOf('day').valueOf() ?? -Infinity;
   const until = end?.endOf('day').valueOf() ?? Infinity;
   if (!(from <= until)) throw new Error('Invalid date range');

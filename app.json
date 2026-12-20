@@ -4,13 +4,13 @@
     "name": "DhanDiary",
     "slug": "dhandiary",
     "scheme": "dhandiary",
-    "version": "2.5.4",
+    "version": "2.5.5",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.ellowdigital.dhandiary",
-      "buildNumber": "254",
+      "buildNumber": "255",
       "supportsTablet": true,
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Allow DhanDiary to access your photo library to update your profile picture."
@@ -18,7 +18,7 @@
     },
     "android": {
       "package": "com.ellowdigital.dhandiary",
-      "versionCode": 254,
+      "versionCode": 255,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"

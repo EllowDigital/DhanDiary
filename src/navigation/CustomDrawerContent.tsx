@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { DrawerContentScrollView, DrawerContentComponentProps } from '@react-navigation/drawer';
 import { Text } from '@rneui/themed';
-import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useAuth, useUser } from '@clerk/expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import Constants from 'expo-constants';
@@ -140,17 +140,6 @@ const CustomDrawerContent = (props: DrawerContentComponentProps) => {
 
   const handleLogout = async () => {
     if (isSigningOut) return;
-
-    // Sign-out must be done online so we can sync pending changes first.
-    try {
-      const net = await NetInfo.fetch();
-      if (!isNetOnline(net)) {
-        showToast('Please go online to sign out and sync your data to cloud.', 'info', 5000);
-        return;
-      }
-    } catch (e) {
-      // If NetInfo fails, allow the user to proceed.
-    }
 
     const doSignOut = async () => {
       if (isSigningOut) return;

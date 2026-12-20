@@ -57,7 +57,8 @@ export const saveSession = async (
   email: string,
   image?: string | null,
   imageUrl?: string | null,
-  clerkId?: string | null
+  clerkId?: string | null,
+  isCurrent: () => boolean = () => true
 ) => {
   try {
     // Read existing session if present so we can preserve image fields when callers
@@ -88,6 +89,7 @@ export const saveSession = async (
     if (finalImage) payload.image = finalImage;
     if (finalImageUrl) payload.imageUrl = finalImageUrl;
 
+    if (!isCurrent()) return;
     await AsyncStorage.setItem(KEY, JSON.stringify(payload));
     try {
       notifySessionChanged();
@@ -97,13 +99,14 @@ export const saveSession = async (
   }
 };
 
-export const clearSession = async () => {
+export const clearSession = async (strict = false) => {
   try {
     await AsyncStorage.removeItem(KEY);
     try {
       notifySessionChanged();
     } catch (e) {}
   } catch (e) {
+    if (strict) throw e;
     console.warn('[Session] Failed to clear session', e);
   }
 };

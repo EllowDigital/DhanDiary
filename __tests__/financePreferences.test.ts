@@ -22,5 +22,6 @@ test('switching currency selects a ledger without modifying original records', (
   expect(entriesForCurrency(rows, 'USD')).toEqual([{ amount: 20, currency: 'USD' }]);
   expect(rows).toHaveLength(3);
   expect(supportsLedgerCurrency('USD')).toBe(true);
-  expect(supportsLedgerCurrency('KWD')).toBe(false);
+  expect(supportsLedgerCurrency('KWD')).toBe(true);
+  expect(supportsLedgerCurrency('XXX')).toBe(false);
 });

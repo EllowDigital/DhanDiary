@@ -11,7 +11,9 @@ export type EntrySortMode = 'recent' | 'amount';
 
 export function accountEntries(owner: string, entries?: LocalEntry[]) {
   if (!owner || !entries || entries.some((item) => item.user_id !== owner)) return null;
-  return entries.filter((item) => !item.is_deleted && item.deleted_at == null && item.sync_status !== 2);
+  return entries.filter(
+    (item) => !item.is_deleted && item.deleted_at == null && item.sync_status !== 2
+  );
 }
 
 export function categoryIndex(owner: string, categories: readonly CategoryRow[]) {
@@ -24,7 +26,11 @@ export function categoryIndex(owner: string, categories: readonly CategoryRow[])
 
 export function entryDateFormatter(locale: string) {
   return new Intl.DateTimeFormat(locale, {
-    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
   });
 }
 
@@ -59,7 +65,10 @@ export const applyTimeframeFilter = (
 ): LocalEntry[] => {
   if (timeframe === 'all' || !entries.length) return entries;
   const today = dayjs(now).startOf('day');
-  const start = timeframe === 'month' ? today.startOf('month') : today.subtract(timeframe === '7d' ? 6 : 29, 'day');
+  const start =
+    timeframe === 'month'
+      ? today.startOf('month')
+      : today.subtract(timeframe === '7d' ? 6 : 29, 'day');
   const from = start.valueOf();
   const until = today.add(1, 'day').valueOf();
   return entries.filter((entry) => {
@@ -91,22 +100,30 @@ export function formatUnits(units: bigint, currency: string, locale: string) {
 }
 
 export function summarizeByCurrency(entries: readonly LocalEntry[]) {
-  const summaries = new Map<string, {
-    currency: string;
-    income: bigint;
-    expense: bigint;
-    count: number;
-    topCategory: string;
-    lastTimestamp: number;
-    average: bigint;
-  }>();
+  const summaries = new Map<
+    string,
+    {
+      currency: string;
+      income: bigint;
+      expense: bigint;
+      count: number;
+      topCategory: string;
+      lastTimestamp: number;
+      average: bigint;
+    }
+  >();
   const totals = new Map<string, Map<string, bigint>>();
   for (const entry of entries) {
     const currency = currencyOf(entry);
     const amount = entryMinorUnits(entry);
     const summary = summaries.get(currency) ?? {
-      currency, income: 0n, expense: 0n, count: 0, topCategory: FALLBACK_CATEGORY,
-      lastTimestamp: 0, average: 0n,
+      currency,
+      income: 0n,
+      expense: 0n,
+      count: 0,
+      topCategory: FALLBACK_CATEGORY,
+      lastTimestamp: 0,
+      average: 0n,
     };
     if (isIncome(entry.type)) summary.income += amount;
     else if (isExpense(entry.type)) summary.expense += amount;
@@ -133,7 +150,7 @@ export function summarizeByCurrency(entries: readonly LocalEntry[]) {
     const count = BigInt(summary.count);
     summary.average = (summary.income + summary.expense + count / 2n) / count;
   }
-  return [...summaries.values()].sort((a,b) => a.currency.localeCompare(b.currency));
+  return [...summaries.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
 export type CurrencySummary = ReturnType<typeof summarizeByCurrency>[number];
@@ -143,7 +160,8 @@ export type CurrencySummary = ReturnType<typeof summarizeByCurrency>[number];
 function legacyValue(amount: bigint, currency: string) {
   const decimal = minorUnitsToDecimal(amount, currencyScale(currency));
   const value = Number(decimal);
-  return amount <= BigInt(Number.MAX_SAFE_INTEGER) && entryMinorUnits({ currency, amount: value }) === amount
+  return amount <= BigInt(Number.MAX_SAFE_INTEGER) &&
+    entryMinorUnits({ currency, amount: value }) === amount
     ? value
     : decimal;
 }

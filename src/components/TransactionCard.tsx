@@ -23,15 +23,27 @@ type Props = {
 type IconName = keyof typeof MaterialIcon.glyphMap;
 
 export default memo(function TransactionCard({
-  item, category, locale, dateFormat, onEdit, onDelete, hideAmount,
+  item,
+  category,
+  locale,
+  dateFormat,
+  onEdit,
+  onDelete,
+  hideAmount,
 }: Props) {
   const income = isIncome(item.type);
   const label = ensureCategory(item.category);
   // Display the original snapshot. Never match a renamed or archived category by name.
-  const linked = category?.id === item.category_id && category?.user_id === item.user_id &&
-    category?.type === (income ? 'income' : 'expense') ? category : undefined;
-  const icon = linked?.icon && Object.prototype.hasOwnProperty.call(MaterialIcon.glyphMap, linked.icon)
-    ? linked.icon : getIconForCategory(label);
+  const linked =
+    category?.id === item.category_id &&
+    category?.user_id === item.user_id &&
+    category?.type === (income ? 'income' : 'expense')
+      ? category
+      : undefined;
+  const icon =
+    linked?.icon && Object.prototype.hasOwnProperty.call(MaterialIcon.glyphMap, linked.icon)
+      ? linked.icon
+      : getIconForCategory(label);
   const accent = income ? '#107048' : '#B42318';
   const timestamp = entryTimestamp(item);
   const date = Number.isFinite(timestamp) ? dateFormat.format(timestamp) : 'Date unavailable';
@@ -46,23 +58,46 @@ export default memo(function TransactionCard({
         activeOpacity={0.72}
         accessibilityRole="button"
         accessibilityLabel={[
-          'Edit ' + (income ? 'income' : 'expense'), label, amount, item.note, date,
+          'Edit ' + (income ? 'income' : 'expense'),
+          label,
+          amount,
+          item.note,
+          date,
           pending ? 'Pending sync' : null,
-        ].filter(Boolean).join(', ')}
+        ]
+          .filter(Boolean)
+          .join(', ')}
         onPress={edit}
       >
-        <View style={[styles.icon, {backgroundColor: linked?.color ? linked.color + '24' :
-          income ? colors.accentGreenSoft : colors.accentRedSoft}]}>
+        <View
+          style={[
+            styles.icon,
+            {
+              backgroundColor: linked?.color
+                ? linked.color + '24'
+                : income
+                  ? colors.accentGreenSoft
+                  : colors.accentRedSoft,
+            },
+          ]}
+        >
           <MaterialIcon name={icon as IconName} size={21} color={linked?.color || accent} />
         </View>
         <View style={styles.details}>
           <View style={styles.heading}>
-            <Text style={styles.title} numberOfLines={2}>{label}</Text>
+            <Text style={styles.title} numberOfLines={2}>
+              {label}
+            </Text>
             <Text style={[styles.amount, { color: accent }]}>
-              {income ? '+' : '−'}{amount}
+              {income ? '+' : '−'}
+              {amount}
             </Text>
           </View>
-          {item.note ? <Text style={styles.note} numberOfLines={2}>{item.note}</Text> : null}
+          {item.note ? (
+            <Text style={styles.note} numberOfLines={2}>
+              {item.note}
+            </Text>
+          ) : null}
           <View style={styles.meta}>
             <Text style={styles.date}>{date}</Text>
             {pending ? (
@@ -80,7 +115,8 @@ export default memo(function TransactionCard({
         <TouchableOpacity
           accessibilityRole="button"
           accessibilityLabel={'Delete ' + label + ' transaction'}
-          style={styles.delete} onPress={remove}
+          style={styles.delete}
+          onPress={remove}
         >
           <MaterialIcon name="delete-outline" size={21} color={colors.subtleText} />
         </TouchableOpacity>
@@ -92,37 +128,55 @@ export default memo(function TransactionCard({
     <SwipeableTransactionRow styles={styles} onEdit={edit} onDelete={remove}>
       {row}
     </SwipeableTransactionRow>
-  ) : <View style={styles.swipeContainer}>{row}</View>;
+  ) : (
+    <View style={styles.swipeContainer}>{row}</View>
+  );
 });
 
 const styles = StyleSheet.create({
-  swipeContainer: {marginBottom: 10, borderRadius: 16, overflow: 'hidden'},
+  swipeContainer: { marginBottom: 10, borderRadius: 16, overflow: 'hidden' },
   card: {
-    flexDirection: 'row', alignItems: 'center', backgroundColor: colors.card,
-    borderWidth: 1, borderColor: colors.border, borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 16,
   },
-  body: {flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14},
-  icon: {height: 38, width: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center'},
-  details: {flex: 1, gap: 4},
+  body: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14 },
+  icon: { height: 38, width: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
+  details: { flex: 1, gap: 4 },
   heading: {
-    flexDirection: 'row', flexWrap: 'wrap', justifyContent:'space-between', alignItems: 'baseline',
-    columnGap: 8, rowGap: 3,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    columnGap: 8,
+    rowGap: 3,
   },
-  title: {fontSize: 15, fontWeight: '700', color: colors.text, maxWidth: '100%'},
-  amount: {fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'], maxWidth: '100%'},
-  note: {fontSize: 13, color: colors.subtleText},
-  meta: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6},
-  date: {color: colors.muted, fontSize: 12, flexShrink: 1},
-  pending: {flexDirection: 'row', alignItems: 'center', gap: 4},
-  pendingText: {fontSize: 12, color: '#92400E'},
-  delete: {width: 44, minHeight: 48, justifyContent: 'center', alignItems: 'center'},
+  title: { fontSize: 15, fontWeight: '700', color: colors.text, maxWidth: '100%' },
+  amount: { fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'], maxWidth: '100%' },
+  note: { fontSize: 13, color: colors.subtleText },
+  meta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  date: { color: colors.muted, fontSize: 12, flexShrink: 1 },
+  pending: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  pendingText: { fontSize: 12, color: '#92400E' },
+  delete: { width: 44, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   leftAction: {
-    width: 80, backgroundColor: '#B42318', alignItems: 'center', justifyContent: 'center',
-    borderRadius: 14, marginRight: 8,
+    width: 80,
+    backgroundColor: '#B42318',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    marginRight: 8,
   },
   rightAction: {
-    width: 80, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
-    borderRadius: 14, marginLeft: 8,
+    width: 80,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 14,
+    marginLeft: 8,
   },
-  actionText: {color: colors.white, fontSize: 12, fontWeight: '600', marginTop: 4},
+  actionText: { color: colors.white, fontSize: 12, fontWeight: '600', marginTop: 4 },
 });

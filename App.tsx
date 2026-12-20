@@ -17,7 +17,7 @@ import navigationRef, { resetRoot } from './src/utils/rootNavigation';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ClerkProvider, useUser } from '@clerk/clerk-expo';
+import { ClerkProvider, useUser } from '@clerk/expo';
 import Constants from 'expo-constants';
 import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
 
@@ -43,8 +43,6 @@ import { useToast } from './src/context/ToastContext';
 import { useOfflineSync } from './src/hooks/useOfflineSync';
 import { useAuth } from './src/hooks/useAuth';
 import { checkNeonConnection } from './src/api/neonClient';
-import { syncClerkUserToNeon } from './src/services/clerkUserSync';
-import { saveSession as saveLocalSession } from './src/db/session';
 import { BiometricAuth } from './src/components/BiometricAuth';
 import tokenCache from './src/utils/tokenCache';
 import * as SecureStore from 'expo-secure-store';
@@ -123,17 +121,25 @@ const AuthNavigator = () => (
   </AuthStack.Navigator>
 );
 
-const MainNavigator = () => <DrawerNavigator />;
+const MainNavigator = () => {
+  const { user } = useAuth();
+  return user ? (
+    <DrawerNavigator key={user.id} />
+  ) : (
+    <View style={{ flex: 1, justifyContent: 'center' }}>
+      <ActivityIndicator accessibilityLabel="Opening your ledger" />
+    </View>
+  );
+};
 
 // --- Inner App Content ---
 // This component is now a CHILD of NavigationContainer, so hooks using navigation are safe here.
 const AppContent = () => {
-  const { user } = useAuth();
+  const { user } = useAuth(true);
   const { user: clerkUser, isLoaded: clerkLoaded } = useUser();
-  const [localSessionId, setLocalSessionId] = React.useState<string | null>(null);
+  const localSessionId = user?.id ?? null;
   const [localSessionClerkId, setLocalSessionClerkId] = React.useState<string | null>(null);
   const [accountDeletedAt, setAccountDeletedAt] = React.useState<string | null>(null);
-  const userSyncBlockRef = React.useRef<{ clerkId: string; until: number } | null>(null);
   const lastNetRef = React.useRef<{
     isConnected?: boolean | null;
     isInternetReachable?: boolean | null;
@@ -174,7 +180,6 @@ const AppContent = () => {
       const se = require('./src/utils/sessionEvents');
       unsub = se.subscribeSession((s: any) => {
         try {
-          setLocalSessionId(s?.id ?? null);
           setLocalSessionClerkId(s?.clerk_id ? String(s.clerk_id) : null);
           try {
             const mod = require('./src/db/session');
@@ -495,128 +500,6 @@ const AppContent = () => {
 
     checkNeonConnection().catch(() => {});
   }, [biometricLocked]);
-
-  // 3. User Synchronization
-  useEffect(() => {
-    if (!clerkLoaded || !clerkUser) return;
-    // Ensure this effect re-runs when connectivity changes (offline -> online).
-    if (isOnline === false) return;
-    if (getIsSigningOut()) return;
-
-    const block = userSyncBlockRef.current;
-    if (block && block.clerkId === String(clerkUser.id) && Date.now() < block.until) {
-      return;
-    }
-
-    const syncUser = async () => {
-      try {
-        if (getIsSigningOut()) return;
-        const id = clerkUser.id;
-        const emails =
-          clerkUser.emailAddresses?.map((e) => ({ emailAddress: e.emailAddress })) || [];
-
-        if (emails.length === 0 && clerkUser.primaryEmailAddress?.emailAddress) {
-          emails.push({ emailAddress: clerkUser.primaryEmailAddress.emailAddress });
-        }
-
-        if (!id) return;
-
-        // IMPORTANT (offline-first):
-        // When offline, do NOT attempt to sync Clerk->Neon mapping, because the
-        // bridge may fall back and overwrite the local session UUID, causing the
-        // app to appear to reset to 0. We keep the existing local session and
-        // let sync reconcile once back online.
-        try {
-          const state = await NetInfo.fetch();
-          if (!state.isConnected) {
-            return;
-          }
-        } catch (e) {
-          // If NetInfo fails, proceed (best-effort).
-        }
-
-        // SECURITY: never reuse local SQLite across different Clerk users.
-        // If another user was previously active on this device, wipe local DB before proceeding.
-        try {
-          const ownerMod = await import('./src/db/offlineOwner');
-          const currentOwner = await ownerMod.getOfflineDbOwner();
-
-          const PENDING_PREFIX = 'pending:';
-          const currentOwnerStr = currentOwner ? String(currentOwner) : null;
-          const isPending = !!currentOwnerStr && currentOwnerStr.startsWith(PENDING_PREFIX);
-          const currentOwnerValue =
-            isPending && currentOwnerStr
-              ? currentOwnerStr.slice(PENDING_PREFIX.length)
-              : currentOwnerStr;
-
-          const wipeAndResetCaches = async () => {
-            const db = await import('./src/db/sqlite');
-            if (typeof db.wipeLocalData === 'function') await db.wipeLocalData();
-            try {
-              const { notifyEntriesChanged } = require('./src/utils/dbEvents');
-              notifyEntriesChanged();
-            } catch (e) {}
-            try {
-              const holder = require('./src/utils/queryClientHolder');
-              if (holder && typeof holder.clearQueryCache === 'function') {
-                await holder.clearQueryCache();
-              }
-            } catch (e) {}
-          };
-
-          // Crash-safety: mark owner as pending before wiping so a mid-wipe crash
-          // can't leave the app thinking the DB belongs to the new user.
-          if (isPending) {
-            await wipeAndResetCaches();
-            await ownerMod.setOfflineDbOwner(String(id));
-          } else if (currentOwnerValue && String(currentOwnerValue) !== String(id)) {
-            await ownerMod.setOfflineDbOwner(`${PENDING_PREFIX}${String(id)}`);
-            await wipeAndResetCaches();
-            await ownerMod.setOfflineDbOwner(String(id));
-          } else {
-            await ownerMod.setOfflineDbOwner(String(id));
-          }
-        } catch (e) {
-          // Best-effort; do not block login flow.
-        }
-
-        if (getIsSigningOut()) return;
-        const bridgeUser = await syncClerkUserToNeon({
-          id,
-          emailAddresses: emails,
-          fullName: clerkUser.fullName || clerkUser.firstName || null,
-        });
-
-        if (bridgeUser?.uuid) {
-          await saveLocalSession(
-            bridgeUser.uuid,
-            bridgeUser.name || 'User',
-            bridgeUser.email,
-            (clerkUser as any)?.imageUrl || null,
-            (clerkUser as any)?.imageUrl || null,
-            bridgeUser.clerk_id || id
-          );
-        }
-      } catch (e) {
-        const msg = String((e as any)?.message || e || '');
-        if (msg.includes('Email is already linked to another account')) {
-          // Permanent identity conflict; avoid retrying on every connectivity/auth rerender.
-          userSyncBlockRef.current = {
-            clerkId: String(clerkUser.id),
-            until: Date.now() + 5 * 60 * 1000,
-          };
-        }
-        console.warn('[App] User sync failed:', e);
-      }
-    };
-
-    // Debounce the user sync to avoid choking the app on immediate network restore
-    const timer = setTimeout(() => {
-      syncUser();
-    }, 1500);
-
-    return () => clearTimeout(timer);
-  }, [clerkLoaded, clerkUser, isOnline]);
 
   const handleBiometricUnlocked = React.useCallback(() => {
     setBiometricUnlockedSession(true);

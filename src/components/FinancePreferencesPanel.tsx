@@ -2,7 +2,14 @@ import React, { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { useFinancePreferences } from '../hooks/useFinancePreferences';
-import { COUNTRIES, countryFlag, currencySymbol, suggestCurrency, SUPPORTED_CURRENCIES } from '../utils/financePreferences';
+import {
+  COUNTRIES,
+  countryFlag,
+  currencySymbol,
+  suggestCurrency,
+  supportsLedgerCurrency,
+  SUPPORTED_CURRENCIES,
+} from '../utils/financePreferences';
 import { colors } from '../utils/design';
 import { CategoryCatalog } from './CategoryPickerModal';
 import CurrencyPickerModal, { CountryPickerModal } from './CurrencyPickerModal';
@@ -14,29 +21,48 @@ export default function FinancePreferencesPanel() {
   const finance = useFinancePreferences();
   return (
     <View style={styles.card}>
-      <Text style={styles.heading} accessibilityRole="header">Transaction preferences</Text>
-      {finance.error ? (
+      <Text style={styles.heading} accessibilityRole="header">
+        Transaction preferences
+      </Text>
+      {finance.settingsError ? (
         <>
-          <Text style={styles.note} accessibilityRole="alert">Could not open your preferences on this device.</Text>
-          <Pressable accessibilityRole="button" style={styles.action} onPress={() => void finance.retry()}>
+          <Text style={styles.note} accessibilityRole="alert">
+            Could not open your preferences on this device.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.action}
+            onPress={() => void finance.retry()}
+          >
             <Text style={styles.link}>Try again</Text>
           </Pressable>
         </>
-      ) : finance.ready ? (
+      ) : finance.settingsReady ? (
         <Settings key={finance.ownerId} {...finance} />
-      ) : <ActivityIndicator color={colors.primary} accessibilityLabel="Loading preferences" />}
+      ) : (
+        <ActivityIndicator color={colors.primary} accessibilityLabel="Loading preferences" />
+      )}
     </View>
   );
 }
 
-function Settings({ preferences, categories, save, editCategory }: Finance) {
+function Settings({
+  preferences,
+  categories,
+  save,
+  editCategory,
+  catalogReady,
+  catalogError,
+  retryCatalog,
+}: Finance) {
   const [panel, setPanel] = useState<Setting | 'categories' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const lock = useRef(false);
   const { country, locale, currency, reportingCurrency } = preferences;
   const region = COUNTRIES.find((item) => item.code === country);
   const suggested = suggestCurrency(country);
-  const active = categories.filter(row => !row.archived_at).length;
+  const active = categories.filter((row) => !row.archived_at).length;
 
   const currencyLabel = (code: string) => {
     const symbol = currencySymbol(code, locale);
@@ -52,8 +78,12 @@ function Settings({ preferences, categories, save, editCategory }: Finance) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
+    setNotice('');
     try {
-      if (value !== preferences[field]) await save({ [field]: value });
+      if (value !== preferences[field]) {
+        await save({ [field]: value });
+        setNotice('Saved on this device');
+      }
       setPanel(null);
     } catch {
       Alert.alert('Unable to save', 'Your previous preferences have been retained.');
@@ -65,7 +95,10 @@ function Settings({ preferences, categories, save, editCategory }: Finance) {
 
   return (
     <>
-      <Text style={styles.note}>Region and currency settings apply to this device. Your existing transactions stay unchanged.</Text>
+      <Text style={styles.note}>
+        Applies to this device only. Changing these settings won’t convert or update existing
+        transactions.
+      </Text>
       <SettingRow
         label="Country or region"
         detail={countryFlag(country) + '  ' + (region?.name ?? country)}
@@ -80,7 +113,7 @@ function Settings({ preferences, categories, save, editCategory }: Finance) {
         busy={busy}
         onPress={() => setPanel('currency')}
       />
-      {suggested && suggested !== currency && (
+      {suggested && supportsLedgerCurrency(suggested) && suggested !== currency && (
         <Pressable
           accessibilityRole="button"
           disabled={busy}
@@ -92,20 +125,37 @@ function Settings({ preferences, categories, save, editCategory }: Finance) {
         </Pressable>
       )}
       <SettingRow
-        label="Reporting currency"
+        label="Default reporting currency"
         detail={currencyLabel(reportingCurrency)}
         icon="assessment"
         busy={busy}
         onPress={() => setPanel('reportingCurrency')}
       />
+      <Text style={styles.note}>
+        Reports show one currency at a time, without exchange-rate conversion.
+      </Text>
       <SettingRow
         label="Manage categories"
-        detail={active + ' active · ' + (categories.length - active) + ' archived'}
+        detail={
+          catalogError
+            ? 'Couldn’t load categories · Tap to retry'
+            : catalogReady
+              ? active + ' active · ' + (categories.length - active) + ' archived'
+              : 'Loading categories…'
+        }
         icon="category"
-        busy={busy}
-        onPress={() => setPanel('categories')}
+        busy={busy || (!catalogReady && !catalogError)}
+        onPress={() => {
+          if (catalogError) void retryCatalog();
+          else setPanel('categories');
+        }}
       />
       {busy && <ActivityIndicator accessibilityLabel="Saving preferences" color={colors.primary} />}
+      {!!notice && !busy && (
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {notice}
+        </Text>
+      )}
       <CountryPickerModal
         visible={panel === 'country'}
         country={country}
@@ -125,7 +175,7 @@ function Settings({ preferences, categories, save, editCategory }: Finance) {
         />
       )}
       <CategoryCatalog
-        visible={panel === 'categories'}
+        visible={panel === 'categories' && catalogReady}
         categories={categories}
         editCategory={editCategory}
         onClose={close}
@@ -134,7 +184,13 @@ function Settings({ preferences, categories, save, editCategory }: Finance) {
   );
 }
 
-function SettingRow({ label, icon, detail, busy, onPress }: {
+function SettingRow({
+  label,
+  icon,
+  detail,
+  busy,
+  onPress,
+}: {
   label: string;
   detail: string;
   icon: keyof typeof MaterialIcon.glyphMap;
@@ -142,8 +198,17 @@ function SettingRow({ label, icon, detail, busy, onPress }: {
   onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label + ', ' + detail} style={styles.row} disabled={busy} onPress={onPress}>
-      <View style={styles.icon}><MaterialIcon name={icon} size={22} color={colors.primary} /></View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label + ', ' + detail}
+      accessibilityState={{ disabled: busy }}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      disabled={busy}
+      onPress={onPress}
+    >
+      <View style={styles.icon}>
+        <MaterialIcon name={icon} size={22} color={colors.primary} />
+      </View>
       <View style={styles.fill}>
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.note}>{detail}</Text>
@@ -170,13 +235,23 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 60, paddingVertical: 10,
+    minHeight: 60,
+    paddingVertical: 10,
     gap: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,
   },
-  icon: { backgroundColor: colors.softCard, borderRadius: 12, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  icon: {
+    backgroundColor: colors.softCard,
+    borderRadius: 12,
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   action: { minHeight: 48, justifyContent: 'center' },
   suggestion: { backgroundColor: colors.softCard, padding: 12, borderRadius: 12, gap: 3 },
   link: { color: colors.primary, fontWeight: '700' },
+  status: { color: colors.strongMuted, fontSize: 13, paddingVertical: 4 },
+  pressed: { backgroundColor: colors.softCard },
 });

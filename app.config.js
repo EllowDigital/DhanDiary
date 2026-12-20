@@ -7,9 +7,8 @@
  * - ensure my expo.dev also support 100% of these env vars
  */
 export default ({ config }) => {
-  if (process.env.EXPO_ENABLE_NEON_CLIENT === '1') {
-    throw new Error('Direct Neon mobile access is disabled. Use a trusted backend API.');
-  }
+  // Older build environments may still define EXPO_ENABLE_NEON_CLIENT.
+  // Ignore it and always publish the disabled value below.
   const extra = { ...config.extra };
   for (const key of [
     'NEON_URL',

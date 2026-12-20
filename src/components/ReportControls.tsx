@@ -105,22 +105,22 @@ export function ReportChoices<T extends string>({
   wrap?: boolean;
 }) {
   const buttons = options.map((choice) => {
-        const active = choice === selected;
-        const text = format ? format(choice) : choice;
-        return (
-          <Pressable
-            key={choice}
-            accessibilityRole="button"
-            accessibilityState={{ selected: active }}
-            accessibilityLabel={label + ', ' + text}
-            style={[styles.choice, active && styles.active]}
-            onPress={() => onSelect(choice)}
-          >
-            <Text style={[styles.choiceText, active && styles.selected]}>{text}</Text>
-          </Pressable>
-        );
-      });
-  if (wrap) return <View style={[styles.options,styles.wrap]}>{buttons}</View>;
+    const active = choice === selected;
+    const text = format ? format(choice) : choice;
+    return (
+      <Pressable
+        key={choice}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        accessibilityLabel={label + ', ' + text}
+        style={[styles.choice, active && styles.active]}
+        onPress={() => onSelect(choice)}
+      >
+        <Text style={[styles.choiceText, active && styles.selected]}>{text}</Text>
+      </Pressable>
+    );
+  });
+  if (wrap) return <View style={[styles.options, styles.wrap]}>{buttons}</View>;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.options}>
       {buttons}
@@ -140,7 +140,7 @@ function useToday() {
       let timer: ReturnType<typeof setTimeout>;
       const update = () => {
         const now = dayjs();
-        setToday((before) => before.isSame(now, 'day') ? before : now.startOf('day'));
+        setToday((before) => (before.isSame(now, 'day') ? before : now.startOf('day')));
         timer = setTimeout(update, now.endOf('day').diff(now) + 100);
       };
       update();
@@ -163,27 +163,66 @@ export function useReportPeriod(ledger: Ledger, locale: string, initial: Period)
   const pivot = anchor ?? today;
   const { start, end } = useMemo(() => {
     if (unit) return { start: pivot.startOf(unit), end: pivot.endOf(unit) };
-    if (mode === 'All') return {start: ledger.earliest.startOf('day'), end: ledger.latest.endOf('day')};
+    if (mode === 'All')
+      return { start: ledger.earliest.startOf('day'), end: ledger.latest.endOf('day') };
     if (mode === 'Custom') return { start: from.startOf('day'), end: to.endOf('day') };
     return { start: today.subtract(mode === '7 days' ? 6 : 29, 'day'), end: today.endOf('day') };
   }, [unit, pivot, mode, ledger.earliest, ledger.latest, from, to, today]);
-  const period = useMemo(() => selectPeriod(ledger, start, end, category), [ledger, start, end, category]);
-  const dates = useMemo(() => new Intl.DateTimeFormat(locale, {day:'numeric',month:'short',year:'numeric'}),[locale]);
+  const period = useMemo(
+    () => selectPeriod(ledger, start, end, category),
+    [ledger, start, end, category]
+  );
+  const dates = useMemo(
+    () => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric' }),
+    [locale]
+  );
   const date = (value: dayjs.Dayjs) => dates.format(value.toDate());
-  const label = mode === 'All' ? 'All time' : start.isSame(end,'day') ? date(start) : date(start) + ' – ' + date(end);
-  const jumps = useMemo(() => mode === 'Month' ? ledger.months : mode === 'Year' ?
-      [...new Set(ledger.months.map(m => m.slice(0, 4)))] : [], [ledger.months, mode]);
-  const jumpLabel = useMemo(() => new Intl.DateTimeFormat(locale, {
-    year:'numeric', ...(mode === 'Month' ? {month: 'short' as const} : {})
-  }), [mode,locale]);
-  const jumpDate = (value:string) => dayjs(value + (mode === 'Year' ? '-01-01' : '-01'));
+  const label =
+    mode === 'All'
+      ? 'All time'
+      : start.isSame(end, 'day')
+        ? date(start)
+        : date(start) + ' – ' + date(end);
+  const jumps = useMemo(
+    () =>
+      mode === 'Month'
+        ? ledger.months
+        : mode === 'Year'
+          ? [...new Set(ledger.months.map((m) => m.slice(0, 4)))]
+          : [],
+    [ledger.months, mode]
+  );
+  const jumpLabel = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        year: 'numeric',
+        ...(mode === 'Month' ? { month: 'short' as const } : {}),
+      }),
+    [mode, locale]
+  );
+  const jumpDate = (value: string) => dayjs(value + (mode === 'Year' ? '-01-01' : '-01'));
   const controls = (
     <View style={styles.group}>
-      <ReportChoices<Period> wrap label="Period" options={periods} selected={mode} onSelect={(choice) => {setMode(choice);setAnchor(undefined);setPicking(undefined);}} />
+      <ReportChoices<Period>
+        wrap
+        label="Period"
+        options={periods}
+        selected={mode}
+        onSelect={(choice) => {
+          setMode(choice);
+          setAnchor(undefined);
+          setPicking(undefined);
+        }}
+      />
       {mode === 'Custom' ? (
         <View style={styles.row}>
-          {(['From','To'] as const).map((field) => (
-            <Pressable key={field} accessibilityRole="button" style={styles.date} onPress={() => setPicking(field)}>
+          {(['From', 'To'] as const).map((field) => (
+            <Pressable
+              key={field}
+              accessibilityRole="button"
+              style={styles.date}
+              onPress={() => setPicking(field)}
+            >
               <Text style={styles.note}>{field}</Text>
               <Text style={styles.link}>{date(field === 'From' ? from : to)}</Text>
             </Pressable>
@@ -191,47 +230,90 @@ export function useReportPeriod(ledger: Ledger, locale: string, initial: Period)
         </View>
       ) : (
         <View style={styles.row}>
-          {unit && <Pressable style={styles.arrow} accessibilityRole="button" accessibilityLabel={'Previous ' + unit} onPress={() => setAnchor(pivot.subtract(1,unit))}>
-            <MaterialIcon name="chevron-left" color={colors.primary} size={24} />
-          </Pressable>}
-          <Text style={[styles.label,styles.period]}>{label}</Text>
-          {unit && <Pressable style={styles.arrow} accessibilityRole="button" accessibilityLabel={'Next ' + unit} onPress={() => setAnchor(pivot.add(1,unit))}>
-            <MaterialIcon name="chevron-right" color={colors.primary} size={24} />
-          </Pressable>}
+          {unit && (
+            <Pressable
+              style={styles.arrow}
+              accessibilityRole="button"
+              accessibilityLabel={'Previous ' + unit}
+              onPress={() => setAnchor(pivot.subtract(1, unit))}
+            >
+              <MaterialIcon name="chevron-left" color={colors.primary} size={24} />
+            </Pressable>
+          )}
+          <Text style={[styles.label, styles.period]}>{label}</Text>
+          {unit && (
+            <Pressable
+              style={styles.arrow}
+              accessibilityRole="button"
+              accessibilityLabel={'Next ' + unit}
+              onPress={() => setAnchor(pivot.add(1, unit))}
+            >
+              <MaterialIcon name="chevron-right" color={colors.primary} size={24} />
+            </Pressable>
+          )}
         </View>
       )}
       {jumps.length > 1 && (
-        <ReportChoices label={mode} options={jumps} selected={start.format(mode === 'Month' ? 'YYYY-MM' : 'YYYY')}
+        <ReportChoices
+          label={mode}
+          options={jumps}
+          selected={start.format(mode === 'Month' ? 'YYYY-MM' : 'YYYY')}
           format={(value) => jumpLabel.format(jumpDate(value).toDate())}
           onSelect={(value) => setAnchor(jumpDate(value))}
         />
       )}
-      {picking && <DateTimePicker mode="date" value={(picking === 'From' ? from : to).toDate()}
-        onDismiss={() => setPicking(undefined)}
-        onValueChange={(_, selected) => {
-          const day = dayjs(selected).startOf('day');
-          if (picking === 'From' || day.isBefore(from)) setFrom(day);
-          if (picking === 'To' || day.isAfter(to)) setTo(day);
-          setPicking(undefined);
-        }}
-      />}
+      {picking && (
+        <DateTimePicker
+          mode="date"
+          value={(picking === 'From' ? from : to).toDate()}
+          onDismiss={() => setPicking(undefined)}
+          onValueChange={(_, selected) => {
+            const day = dayjs(selected).startOf('day');
+            if (picking === 'From' || day.isBefore(from)) setFrom(day);
+            if (picking === 'To' || day.isAfter(to)) setTo(day);
+            setPicking(undefined);
+          }}
+        />
+      )}
       {ledger.labels.length > 0 && (
         <View style={styles.row}>
-          <Pressable accessibilityRole="button" style={[styles.check,styles.grow]} onPress={() => setChoosing(true)}>
-            <MaterialIcon name="category" size={20} color={colors.primary}/>
+          <Pressable
+            accessibilityRole="button"
+            style={[styles.check, styles.grow]}
+            onPress={() => setChoosing(true)}
+          >
+            <MaterialIcon name="category" size={20} color={colors.primary} />
             <Text style={styles.label}>{category ?? 'All categories'}</Text>
-            <MaterialIcon name="expand-more" size={22} color={colors.muted}/>
+            <MaterialIcon name="expand-more" size={22} color={colors.muted} />
           </Pressable>
-          {category && <Pressable style={styles.arrow} accessibilityLabel="Clear category filter" accessibilityRole="button" onPress={() => setCategory(undefined)}>
-            <MaterialIcon name="close" size={20} color={colors.primary}/>
-          </Pressable>}
+          {category && (
+            <Pressable
+              style={styles.arrow}
+              accessibilityLabel="Clear category filter"
+              accessibilityRole="button"
+              onPress={() => setCategory(undefined)}
+            >
+              <MaterialIcon name="close" size={20} color={colors.primary} />
+            </Pressable>
+          )}
         </View>
       )}
-      {choosing && <CategoryPickerModal visible categories={ledger.labels} selected={category}
-        title="Filter by category" onSelect={(value) => {setCategory(value);setChoosing(false);}} onClose={() => setChoosing(false)} />}
+      {choosing && (
+        <CategoryPickerModal
+          visible
+          categories={ledger.labels}
+          selected={category}
+          title="Filter by category"
+          onSelect={(value) => {
+            setCategory(value);
+            setChoosing(false);
+          }}
+          onClose={() => setChoosing(false)}
+        />
+      )}
     </View>
   );
-  return {...period, start, end, label: category ? label + ' · ' + category : label, controls};
+  return { ...period, start, end, label: category ? label + ' · ' + category : label, controls };
 }
 
 // Never fetch rates until a user opts in. Both screens use the same public
@@ -285,7 +367,10 @@ export function useReportConversion(sources: string[], currency: string, locale:
           size={24}
           color={colors.primary}
         />
-        <Text style={styles.label}>Estimate {sources.length > 1 ? 'all currencies' : sources[0]} in {currency} at current rates</Text>
+        <Text style={styles.label}>
+          Estimate {sources.length > 1 ? 'all currencies' : sources[0]} in {currency} at current
+          rates
+        </Text>
       </Pressable>
       {enabled &&
         (result.error ? (
@@ -338,16 +423,22 @@ export function useReportConversion(sources: string[], currency: string, locale:
 
 const styles = StyleSheet.create({
   frame: { flex: 1, backgroundColor: colors.background },
-  grow: {flex:1},
-  group: {gap: 4},
-  row: {flexDirection:'row', alignItems:'center', gap:8},
-  arrow: {minHeight:44,minWidth:44, alignItems:'center',justifyContent:'center'},
-  period: {textAlign:'center', paddingVertical: 6},
-  date: {flex:1, minHeight:48, padding:10, backgroundColor:colors.surfaceMuted, borderRadius:12},
+  grow: { flex: 1 },
+  group: { gap: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  arrow: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
+  period: { textAlign: 'center', paddingVertical: 6 },
+  date: {
+    flex: 1,
+    minHeight: 48,
+    padding: 10,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: 12,
+  },
   center: { padding: 24, alignItems: 'center' },
   error: { color: '#B91C1C', paddingVertical: 8, fontWeight: '600', textAlign: 'center' },
   options: { flexDirection: 'row', gap: 8, paddingVertical: 4 },
-  wrap: {flexWrap:'wrap'},
+  wrap: { flexWrap: 'wrap' },
   choice: {
     borderRadius: 18,
     minHeight: 44,

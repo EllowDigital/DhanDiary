@@ -7,9 +7,9 @@ export interface RunResult {
 }
 
 export interface DatabaseClient {
-  runAsync(sql: string, params?: any[]): Promise<RunResult>;
-  getAllAsync<T = Row>(sql: string, params?: any[]): Promise<T[]>;
-  getFirstAsync<T = Row>(sql: string, params?: any[]): Promise<T | null>;
+  runAsync(sql: string, params?: SQLite.SQLiteBindValue[]): Promise<RunResult>;
+  getAllAsync<T = Row>(sql: string, params?: SQLite.SQLiteBindValue[]): Promise<T[]>;
+  getFirstAsync<T = Row>(sql: string, params?: SQLite.SQLiteBindValue[]): Promise<T | null>;
 }
 
 let database: SQLite.SQLiteDatabase | null = null;
@@ -42,7 +42,13 @@ export function atomic<T>(work: (db: DatabaseClient) => Promise<T>): Promise<T> 
   return enqueue(async (db) => {
     await db.runAsync('BEGIN IMMEDIATE');
     try {
-      const result = await work(db);
+      const result = await work({
+        runAsync: (sql, params = []) => db.runAsync(sql, params),
+        getAllAsync: <T = Row>(sql: string, params: SQLite.SQLiteBindValue[] = []) =>
+          db.getAllAsync<T>(sql, params),
+        getFirstAsync: <T = Row>(sql: string, params: SQLite.SQLiteBindValue[] = []) =>
+          db.getFirstAsync<T>(sql, params),
+      });
       await db.runAsync('COMMIT');
       return result;
     } catch (error) {
@@ -56,11 +62,11 @@ export function atomic<T>(work: (db: DatabaseClient) => Promise<T>): Promise<T> 
   });
 }
 
-export const runAsync = (sql: string, params: any[] = []) =>
+export const runAsync = (sql: string, params: SQLite.SQLiteBindValue[] = []) =>
   enqueue((db) => db.runAsync(sql, params));
-export const getAllAsync = <T = Row>(sql: string, params: any[] = []) =>
+export const getAllAsync = <T = Row>(sql: string, params: SQLite.SQLiteBindValue[] = []) =>
   enqueue((db) => db.getAllAsync<T>(sql, params));
-export const getFirstAsync = <T = Row>(sql: string, params: any[] = []) =>
+export const getFirstAsync = <T = Row>(sql: string, params: SQLite.SQLiteBindValue[] = []) =>
   enqueue((db) => db.getFirstAsync<T>(sql, params));
 
 export default { runAsync, getAllAsync, getFirstAsync };

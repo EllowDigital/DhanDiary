@@ -17,7 +17,12 @@ const makeEntry = (overrides: Partial<LocalEntry> & { local_id: string }): Local
   is_synced: overrides.is_synced,
   is_deleted: overrides.is_deleted,
   need_sync: overrides.need_sync,
-  date: overrides.date ?? overrides.created_at ?? '2025-01-01T00:00:00.000Z',
+  date:
+    overrides.date ??
+    (typeof overrides.created_at === 'number'
+      ? new Date(overrides.created_at).toISOString()
+      : overrides.created_at) ??
+    '2025-01-01T00:00:00.000Z',
 });
 
 const NOW = new Date('2025-01-31T00:00:00.000Z').getTime();
