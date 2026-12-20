@@ -134,7 +134,7 @@ async function localCategory(db: DatabaseClient, input: Input, old?: Transaction
     const choice = await db.getFirstAsync<{ name: string }>(
       `SELECT name FROM finance_categories
        WHERE user_id = ? AND id = ? AND type = ? AND archived_at IS NULL`,
-      [input.user_id, id, type]
+      [input.user_id, id, type ?? null]
     );
     if (!choice) throw new Error('Choose an active category for this transaction type.');
     return { category_id: id, category: choice.name };
@@ -163,7 +163,7 @@ async function store(db: DatabaseClient, row: TransactionRow, update: boolean) {
     row.deleted_at ?? null,
     row.server_version,
     row.sync_status,
-    row.need_sync,
+    row.need_sync ?? 0,
     row.user_id,
     row.id,
   ];
@@ -325,7 +325,7 @@ export async function upsertTransactionFromRemote(
         ) {
           await db.runAsync(
             'UPDATE transactions SET amount_minor=?, amount_scale=? WHERE user_id=? AND id=?',
-            [row.amount_minor, row.amount_scale, row.user_id, row.id]
+            [row.amount_minor ?? null, row.amount_scale ?? null, row.user_id, row.id]
           );
           return 'applied';
         }

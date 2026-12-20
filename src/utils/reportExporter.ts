@@ -22,7 +22,8 @@ export const exportToFile = async (
   const path =
     Files.cacheDirectory +
     title.replace(/[^a-z0-9]/gi, '_').toLowerCase() +
-    '_' + uuidv4() +
+    '_' +
+    uuidv4() +
     (format === 'excel' ? '.xlsx' : '.' + format);
   const contents =
     format === 'excel'
@@ -44,7 +45,7 @@ export const exportToFile = async (
     await Files.writeAsStringAsync(path, contents, {
       encoding: format === 'excel' ? 'base64' : 'utf8',
     });
-  } catch(error) {
+  } catch (error) {
     await discardReport(path);
     throw error;
   }
@@ -55,7 +56,7 @@ export const discardReport = async (path: string) => {
   // Reports (including Expo Print PDFs) are created in the private cache.
   if (!Files.cacheDirectory || !path.startsWith(Files.cacheDirectory)) return;
   try {
-    await Files.deleteAsync(path, {idempotent:true});
+    await Files.deleteAsync(path, { idempotent: true });
   } catch {
     // Cache eviction can race cleanup. Do not expose paths or report data in logs.
   }

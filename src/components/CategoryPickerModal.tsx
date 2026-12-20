@@ -1,5 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { getIconForCategory, validateCustomCategory } from '../constants/categories';
 import type { CategoryRow } from '../db/categories';
@@ -10,23 +18,58 @@ import { FinanceSheet, SearchList } from './FinanceSheet';
 type Icon = keyof typeof MaterialIcon.glyphMap;
 type Kind = CategoryRow['type'];
 const icons: Icon[] = [
-  'category', 'restaurant', 'shopping-cart', 'directions-car', 'home', 'receipt-long',
-  'medical-services', 'shopping-bag', 'school', 'movie', 'fitness-center', 'pets',
-  'local-gas-station', 'lightbulb', 'flight', 'card-giftcard', 'work', 'payments',
-  'savings', 'trending-up', 'attach-money', 'account-balance',
+  'category',
+  'restaurant',
+  'shopping-cart',
+  'directions-car',
+  'home',
+  'receipt-long',
+  'medical-services',
+  'shopping-bag',
+  'school',
+  'movie',
+  'fitness-center',
+  'pets',
+  'local-gas-station',
+  'lightbulb',
+  'flight',
+  'card-giftcard',
+  'work',
+  'payments',
+  'savings',
+  'trending-up',
+  'attach-money',
+  'account-balance',
 ];
 const palette = {
-  Blue: colors.primary, Indigo: '#4F46E5', Violet: '#7E22CE', Rose: '#BE185D',
-  Red: '#B91C1C', Amber: '#B45309', Green: '#047857', Teal: '#0F766E', Slate: '#475569',
+  Blue: colors.primary,
+  Indigo: '#4F46E5',
+  Violet: '#7E22CE',
+  Rose: '#BE185D',
+  Red: '#B91C1C',
+  Amber: '#B45309',
+  Green: '#047857',
+  Teal: '#0F766E',
+  Slate: '#475569',
 };
-const typeName = (type: Kind) => type === 'expense' ? 'Expense' : 'Income';
+const typeName = (type: Kind) => (type === 'expense' ? 'Expense' : 'Income');
 
 function iconFor(name: string, icon?: string | null) {
   const candidate = icon ?? getIconForCategory(name);
-  return Object.prototype.hasOwnProperty.call(MaterialIcon.glyphMap, candidate) ? candidate as Icon : 'category';
+  return Object.prototype.hasOwnProperty.call(MaterialIcon.glyphMap, candidate)
+    ? (candidate as Icon)
+    : 'category';
 }
 
-export function CategoryIcon({ name, icon, color }: { name: string; icon?: string | null; color?: string | null }) {
+export function CategoryIcon({
+  name,
+  icon,
+  color,
+}: {
+  name: string;
+  icon?: string | null;
+  color?: string | null;
+}) {
   const tint = color || colors.primary;
   return (
     <View style={[styles.badge, { backgroundColor: tint + '14' }]}>
@@ -40,8 +83,17 @@ type ModalProps = { visible: boolean; onClose: () => void; selected?: string | n
 // Report filters operate on historical labels, including archived and unlinked
 // records. Transaction selection below uses active, owner-scoped IDs instead.
 export default function CategoryPickerModal({
-  visible, onClose, categories, selected, title = 'Filter by category', onSelect,
-}: ModalProps & { categories: readonly string[]; title?: string; onSelect: (label: string) => void }) {
+  visible,
+  onClose,
+  categories,
+  selected,
+  title = 'Filter by category',
+  onSelect,
+}: ModalProps & {
+  categories: readonly string[];
+  title?: string;
+  onSelect: (label: string) => void;
+}) {
   const labels = useMemo(() => [...new Set(categories)], [categories]);
   if (!visible) return null;
   return (
@@ -64,24 +116,47 @@ type CatalogProps = ModalProps & {
   categories: CategoryRow[];
   editCategory: (edit: CategoryEdit) => Promise<CategoryRow>;
 } & (
-  | { type: Kind; onSelect: (row: CategoryRow) => void }
-  | { type?: undefined; onSelect?: undefined }
-);
+    | { type: Kind; onSelect: (row: CategoryRow) => void }
+    | { type?: undefined; onSelect?: undefined }
+  );
 
 export function CategoryCatalog(props: CatalogProps) {
   return props.visible ? <OpenCatalog {...props} /> : null;
 }
 
-function OpenCatalog({ categories, onClose, type, selected, onSelect, editCategory }: CatalogProps) {
+function OpenCatalog({
+  categories,
+  onClose,
+  type,
+  selected,
+  onSelect,
+  editCategory,
+}: CatalogProps) {
   const [archived, setArchived] = useState(false);
+  const [filter, setFilter] = useState<Kind | 'all'>('all');
+  const [feedback, setFeedback] = useState('');
   const [editing, setEditing] = useState<CategoryRow | 'new' | null>(null);
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
-  const choices = useMemo(() => categories.filter(row =>
-    (!type || type === row.type) && !!row.archived_at === archived
-  ), [categories, type, archived]);
-  const title = editing ? (editing === 'new' ? 'New category' : 'Edit category')
-    : type ? typeName(type) + ' categories' : archived ? 'Archived categories' : 'Manage categories';
+  const choices = useMemo(
+    () =>
+      categories.filter(
+        (row) =>
+          (!type || type === row.type) &&
+          (filter === 'all' || filter === row.type) &&
+          !!row.archived_at === archived
+      ),
+    [categories, type, archived, filter]
+  );
+  const title = editing
+    ? editing === 'new'
+      ? 'New category'
+      : 'Edit category'
+    : type
+      ? typeName(type) + ' categories'
+      : archived
+        ? 'Archived categories'
+        : 'Manage categories';
 
   async function save(edit: CategoryEdit) {
     if (lock.current) return;
@@ -91,7 +166,17 @@ function OpenCatalog({ categories, onClose, type, selected, onSelect, editCatego
       const saved = await editCategory(edit);
       setEditing(null);
       if (onSelect) onSelect(saved);
-      else setArchived(!!saved.archived_at);
+      else {
+        setFilter((previous) => (previous === 'all' ? previous : saved.type));
+        setArchived(!!saved.archived_at);
+        setFeedback(
+          saved.archived_at
+            ? 'Category archived'
+            : editing !== 'new' && editing?.archived_at
+              ? 'Category restored'
+              : 'Category saved'
+        );
+      }
     } finally {
       lock.current = false;
       setBusy(false);
@@ -118,6 +203,7 @@ function OpenCatalog({ categories, onClose, type, selected, onSelect, editCatego
         />
       ) : (
         <SearchList
+          key={archived ? 'archived' : 'active'}
           data={choices}
           id={(row) => row.id}
           label={(row) => row.name}
@@ -125,23 +211,73 @@ function OpenCatalog({ categories, onClose, type, selected, onSelect, editCatego
           accessory={(row) => <CategoryIcon {...row} />}
           terms={(row) => row.name + ' ' + typeName(row.type)}
           placeholder="Search categories"
-          empty={archived ? 'No archived categories.' : 'Create a category to get started.'}
+          empty={
+            archived
+              ? 'No archived categories.'
+              : filter !== 'all'
+                ? 'No categories for this type.'
+                : 'Create a category to get started.'
+          }
           selected={selected}
           onSelect={onSelect ?? setEditing}
           edit={!type}
           header={
-            <View style={styles.actions}>
-              {!archived && (
-                <Pressable accessibilityRole="button" style={styles.action} onPress={() => setEditing('new')}>
-                  <MaterialIcon name="add" color={colors.primary} size={20} />
-                  <Text style={styles.link}>New category</Text>
-                </Pressable>
-              )}
+            <View style={styles.listHeader}>
+              <View style={styles.actions}>
+                {!archived && (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    style={styles.action}
+                    onPress={() => {
+                      setFeedback('');
+                      setEditing('new');
+                    }}
+                  >
+                    <MaterialIcon name="add" color={colors.primary} size={20} />
+                    <Text style={styles.link}>New category</Text>
+                  </Pressable>
+                )}
+                {!type && (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={busy}
+                    style={styles.action}
+                    onPress={() => {
+                      setFeedback('');
+                      setArchived(!archived);
+                    }}
+                  >
+                    <MaterialIcon
+                      name={archived ? 'category' : 'archive'}
+                      color={colors.primary}
+                      size={20}
+                    />
+                    <Text style={styles.link}>{archived ? 'Show active' : 'Archived'}</Text>
+                  </Pressable>
+                )}
+              </View>
               {!type && (
-                <Pressable accessibilityRole="button" style={styles.action} onPress={() => setArchived(!archived)}>
-                  <MaterialIcon name={archived ? 'category' : 'archive'} color={colors.primary} size={20} />
-                  <Text style={styles.link}>{archived ? 'Show active' : 'Archived'}</Text>
-                </Pressable>
+                <View style={styles.actions}>
+                  {(['all', 'expense', 'income'] as const).map((value) => (
+                    <Pressable
+                      key={value}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: filter === value }}
+                      style={[styles.filter, filter === value && styles.active]}
+                      onPress={() => setFilter(value)}
+                    >
+                      <Text style={filter === value ? styles.link : styles.label}>
+                        {value === 'all' ? 'All' : typeName(value)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+              {!!feedback && (
+                <Text style={styles.note} accessibilityLiveRegion="polite">
+                  {feedback}
+                </Text>
               )}
             </View>
           }
@@ -151,7 +287,12 @@ function OpenCatalog({ categories, onClose, type, selected, onSelect, editCatego
   );
 }
 
-function CategoryEditor({ existing, fixedType, busy, save }: {
+function CategoryEditor({
+  existing,
+  fixedType,
+  busy,
+  save,
+}: {
   existing?: CategoryRow;
   fixedType?: Kind;
   busy: boolean;
@@ -162,7 +303,8 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
   const [icon, setIcon] = useState(existing?.icon ?? null);
   const [color, setColor] = useState(existing?.color ?? null);
   const [error, setError] = useState('');
-  const dirty = existing && (existing.name !== name || existing.icon !== icon || existing.color !== color);
+  const dirty =
+    existing && (existing.name !== name || existing.icon !== icon || existing.color !== color);
 
   async function commit(toggleArchive = false) {
     setError('');
@@ -176,26 +318,38 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
       await save({
         id: existing?.id,
         updated_at: existing?.updated_at,
-        name, type, icon, color,
-        archived_at: toggleArchive ? (existing?.archived_at ? null : new Date().toISOString()) : existing?.archived_at,
+        name,
+        type,
+        icon,
+        color,
+        archived_at: toggleArchive
+          ? existing?.archived_at
+            ? null
+            : new Date().toISOString()
+          : existing?.archived_at,
       });
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : '';
-      setError(message.includes('already exists')
-        ? 'This name is in use. Check archived categories or choose another name.'
-        : message.startsWith('Category changed')
-          ? 'This category changed. Go back and reopen it before editing.'
-          : 'Could not save the category. Please try again.');
+      setError(
+        message.includes('already exists')
+          ? 'This name is in use. Check archived categories or choose another name.'
+          : message.startsWith('Category changed')
+            ? 'This category changed. Go back and reopen it before editing.'
+            : 'Could not save the category. Please try again.'
+      );
     }
   }
 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.form}>
       {existing || fixedType ? (
-        <Text style={styles.label}>{typeName(type)}{existing?.archived_at ? ' · Archived' : ''}</Text>
+        <Text style={styles.label}>
+          {typeName(type)}
+          {existing?.archived_at ? ' · Archived' : ''}
+        </Text>
       ) : (
         <View style={styles.actions}>
-          {(['expense', 'income'] as const).map(value => (
+          {(['expense', 'income'] as const).map((value) => (
             <Pressable
               key={value}
               accessibilityRole="radio"
@@ -213,7 +367,11 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
         <CategoryIcon name={name} icon={icon} color={color} />
         <TextInput
           value={name}
-          onChangeText={setName}
+          onChangeText={(value) => {
+            setName(value);
+            setError('');
+          }}
+          maxLength={80}
           editable={!busy}
           style={styles.input}
           placeholder="Category name"
@@ -224,7 +382,7 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
       </View>
       <Text style={styles.label}>Icon</Text>
       <View style={styles.options}>
-        {icons.map(value => {
+        {icons.map((value) => {
           const chosen = iconFor(name, icon) === value;
           return (
             <Pressable
@@ -236,7 +394,11 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
               disabled={busy}
               onPress={() => setIcon(value)}
             >
-              <MaterialIcon name={value} color={chosen ? color ?? colors.primary : colors.strongMuted} size={23} />
+              <MaterialIcon
+                name={value}
+                color={chosen ? (color ?? colors.primary) : colors.strongMuted}
+                size={23}
+              />
             </Pressable>
           );
         })}
@@ -262,21 +424,46 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
           );
         })}
       </View>
-      {!!existing && <Text style={styles.note}>Existing transactions keep their original labels. Archived categories can be restored here.</Text>}
-      {!!error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+      {!!existing && (
+        <Text style={styles.note}>
+          Existing transactions keep their original labels. Archived categories can be restored
+          here.
+        </Text>
+      )}
+      {!!error && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+          {error}
+        </Text>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Save category"
+        accessibilityState={{ disabled: busy || !name.trim(), busy }}
         disabled={busy || !name.trim()}
         onPress={() => void commit()}
         style={[styles.save, (!name.trim() || busy) && styles.disabled]}
       >
-        {busy ? <ActivityIndicator color={colors.white} /> : <Text style={styles.saveText}>Save category</Text>}
+        {busy ? (
+          <ActivityIndicator color={colors.white} />
+        ) : (
+          <Text style={styles.saveText}>Save category</Text>
+        )}
       </Pressable>
       {!!existing && !dirty && (
-        <Pressable accessibilityRole="button" disabled={busy} style={styles.action} onPress={() => void commit(true)}>
-          <MaterialIcon name={existing.archived_at ? 'unarchive' : 'archive'} size={20} color={colors.primary} />
-          <Text style={styles.link}>{existing.archived_at ? 'Restore category' : 'Archive category'}</Text>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          style={styles.action}
+          onPress={() => void commit(true)}
+        >
+          <MaterialIcon
+            name={existing.archived_at ? 'unarchive' : 'archive'}
+            size={20}
+            color={colors.primary}
+          />
+          <Text style={styles.link}>
+            {existing.archived_at ? 'Restore category' : 'Archive category'}
+          </Text>
         </Pressable>
       )}
     </ScrollView>
@@ -284,22 +471,83 @@ function CategoryEditor({ existing, fixedType, busy, save }: {
 }
 
 const styles = StyleSheet.create({
-  badge: { alignItems: 'center', justifyContent: 'center', width: 40, height: 40, borderRadius: 12 },
+  badge: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+  },
+  listHeader: { gap: 6 },
+  filter: {
+    flexGrow: 1,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 8,
+  },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
-  action: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, minHeight: 48, gap: 6 },
+  action: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    minHeight: 48,
+    gap: 6,
+  },
   link: { color: colors.primary, fontSize: 15, fontWeight: '700', flexShrink: 1 },
   label: { color: colors.strongMuted, fontWeight: '700', fontSize: 15 },
   form: { gap: 14, paddingBottom: 28 },
-  type: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, minHeight: 48, padding: 10, alignItems: 'center', justifyContent: 'center', flexGrow: 1 },
+  type: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    minHeight: 48,
+    padding: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexGrow: 1,
+  },
   name: { flexDirection: 'row', gap: 10, alignItems: 'center' },
-  input: { flex: 1, fontSize: 16, color: colors.text, minHeight: 50, paddingHorizontal: 12, borderColor: colors.border, borderRadius: 12, borderWidth: 1 },
+  input: {
+    flex: 1,
+    fontSize: 16,
+    color: colors.text,
+    minHeight: 50,
+    paddingHorizontal: 12,
+    borderColor: colors.border,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-  option: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 12 },
+  option: {
+    minHeight: 48,
+    minWidth: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 12,
+  },
   active: { backgroundColor: colors.softCard, borderColor: colors.primary, borderWidth: 1.5 },
-  swatch: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  swatch: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   note: { color: colors.subtleText, lineHeight: 20 },
   error: { color: '#B91C1C', fontWeight: '600' },
-  save: { minHeight: 52, padding: 12, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
+  save: {
+    minHeight: 52,
+    padding: 12,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+  },
   disabled: { opacity: 0.5 },
   saveText: { color: colors.white, fontSize: 16, fontWeight: '700' },
 });

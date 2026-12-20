@@ -1,6 +1,11 @@
 import React from 'react';
 import { StyleSheet, Text } from 'react-native';
-import { COUNTRIES, countryFlag, currencySymbol, SUPPORTED_CURRENCIES } from '../utils/financePreferences';
+import {
+  COUNTRIES,
+  countryFlag,
+  currencySymbol,
+  SUPPORTED_CURRENCIES,
+} from '../utils/financePreferences';
 import { colors } from '../utils/design';
 import { FinanceSheet, SearchList } from './FinanceSheet';
 
@@ -13,18 +18,24 @@ type Props = {
 };
 
 export default function CurrencyPickerModal({
-  visible, currency, locale, onClose, onSelect, busy, title = 'Transaction currency',
+  visible,
+  currency,
+  locale,
+  onClose,
+  onSelect,
+  busy,
+  title = 'Transaction currency',
 }: Props & { currency: string; locale: string }) {
   if (!visible) return null;
   return (
     <FinanceSheet title={title} onClose={onClose} busy={busy}>
       <SearchList
-        placeholder="Search by currency or code"
+        placeholder="Search by currency, code or symbol"
         data={SUPPORTED_CURRENCIES}
         id={(item) => item.code}
         label={(item) => item.code}
         detail={(item) => item.name}
-        terms={(item) => item.code + ' ' + item.name}
+        terms={(item) => [item.code, item.name, currencySymbol(item.code, locale)].join(' ')}
         accessory={(item) => <Text style={styles.symbol}>{currencySymbol(item.code, locale)}</Text>}
         empty="No currencies available."
         onSelect={(item) => onSelect(item.code)}
@@ -35,7 +46,13 @@ export default function CurrencyPickerModal({
   );
 }
 
-export function CountryPickerModal({ visible, country, onClose, onSelect, busy }: Props & { country: string }) {
+export function CountryPickerModal({
+  visible,
+  country,
+  onClose,
+  onSelect,
+  busy,
+}: Props & { country: string }) {
   if (!visible) return null;
   return (
     <FinanceSheet title="Country or region" onClose={onClose} busy={busy}>
@@ -57,6 +74,12 @@ export function CountryPickerModal({ visible, country, onClose, onSelect, busy }
 }
 
 const styles = StyleSheet.create({
-  symbol: { width: 52, textAlign: 'center', color: colors.primary, fontSize: 17, fontWeight: '700' },
+  symbol: {
+    width: 52,
+    textAlign: 'center',
+    color: colors.primary,
+    fontSize: 17,
+    fontWeight: '700',
+  },
   flag: { fontSize: 24 },
 });

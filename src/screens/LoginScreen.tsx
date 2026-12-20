@@ -20,7 +20,8 @@ import {
   DevSettings,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useSignIn, useOAuth, useUser, useAuth } from '@clerk/clerk-expo';
+import { useOAuth, useUser, useAuth } from '@clerk/expo';
+import { useSignIn } from '@clerk/expo/legacy';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';

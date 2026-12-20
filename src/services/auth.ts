@@ -342,7 +342,7 @@ export const logout = async (opts?: {
     }
     await safeRun(async () => {
       try {
-        const mod = require('@clerk/clerk-expo') as
+        const mod = require('@clerk/expo') as
           | {
               clerk?: { signOut?: () => Promise<void> | void };
               default?: { signOut?: () => Promise<void> | void };
@@ -367,7 +367,7 @@ export const logout = async (opts?: {
           await clerk.signOut();
         } else if (typeof __DEV__ !== 'undefined' && __DEV__) {
           console.warn(
-            '[Auth] logout(): Unable to locate clerk.signOut on @clerk/clerk-expo fallback module'
+            '[Auth] logout(): Unable to locate clerk.signOut on @clerk/expo fallback module'
           );
         }
       } catch (e) {

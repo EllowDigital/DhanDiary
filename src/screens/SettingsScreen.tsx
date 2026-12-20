@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
-  Alert,
   TouchableOpacity,
   ScrollView,
   Animated,
@@ -16,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import { useAuth as useClerkAuth } from '@clerk/clerk-expo';
+import { useAuth as useClerkAuth } from '@clerk/expo';
 
 // Optional Haptics: prefer runtime require so builds without expo-haptics still work.
 let Haptics: any = {
@@ -34,14 +33,7 @@ try {
 
 // Logic
 import { performHardSignOut } from '../services/signOutFlow';
-import { isNetOnline } from '../utils/netState';
-import {
-  syncBothWays,
-  getLastSuccessfulSyncAt,
-  scheduleSync,
-  cancelSyncWork,
-  setSyncSuspended,
-} from '../services/syncManager';
+import { syncBothWays, getLastSuccessfulSyncAt } from '../services/syncManager';
 import NetInfo from '@react-native-community/netinfo';
 import { useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -51,7 +43,6 @@ import ScreenHeader from '../components/ScreenHeader';
 import FinancePreferencesPanel from '../components/FinancePreferencesPanel';
 import { getNeonHealth } from '../api/neonClient';
 import appConfig from '../../app.json';
-import { wipeLocalData, initDB } from '../db/sqlite';
 import { tryShowNativeConfirm } from '../utils/nativeConfirm';
 
 // Safe Package Import for Version
@@ -232,25 +223,6 @@ const SettingsScreen = () => {
 
   const handleLogout = async () => {
     if (isSigningOut) return;
-    if (!getNeonHealth().isConfigured) {
-      Alert.alert(
-        'Sign out unavailable',
-        'This build clears local data on sign-out and cannot restore it from cloud. Export records first.'
-      );
-      return;
-    }
-
-    // Sign-out must be done online so we can sync pending changes first.
-    try {
-      const net = await NetInfo.fetch();
-      if (!isNetOnline(net)) {
-        showToast('Please go online to sign out and sync your data to cloud.', 'info', 5000);
-        return;
-      }
-    } catch (e) {
-      // If NetInfo fails, allow the user to proceed.
-    }
-
     const doSignOut = async () => {
       if (isSigningOut) return;
       setIsSigningOut(true);
@@ -296,7 +268,7 @@ const SettingsScreen = () => {
 
     const usedNative = await tryShowNativeConfirm({
       title: 'Sign Out',
-      message: 'Are you sure you want to log out?',
+      message: 'Your transactions stay on this device and will be available when you sign back in.',
       confirmText: 'Sign Out',
       destructive: true,
       onConfirm: doSignOut,
@@ -305,71 +277,6 @@ const SettingsScreen = () => {
     if (!usedNative) {
       showActionToast('Sign out now?', 'Sign Out', doSignOut, 'info', 7000);
     }
-  };
-
-  const handleResetApp = () => {
-    if (!getNeonHealth().isConfigured) {
-      Alert.alert('Reset unavailable', 'Cloud sync is disabled. Local records cannot be restored.');
-      return;
-    }
-    if (Platform.OS !== 'web') {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    }
-    Alert.alert(
-      'Reset Local Data?',
-      'This clears local SQLite data only. You will stay signed in.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reset Data',
-          style: 'destructive',
-          onPress: async () => {
-            if (isSigningOut) return;
-            setIsSigningOut(true);
-            setSyncSuspended(true);
-            try {
-              try {
-                cancelSyncWork();
-              } catch (e) {}
-
-              await wipeLocalData();
-              await initDB();
-
-              try {
-                query.clear();
-              } catch (e) {}
-              try {
-                const { notifyEntriesChanged } = require('../utils/dbEvents');
-                notifyEntriesChanged();
-              } catch (e) {}
-
-              // Resume sync safely and kick it off if we're online.
-              setSyncSuspended(false);
-              try {
-                const net = await NetInfo.fetch();
-                if (isNetOnline(net)) {
-                  // Force a pull/push to restore from cloud quickly after wipe.
-                  scheduleSync({ force: true, source: 'auto' }).catch(() => {
-                    // best-effort
-                  });
-                  showToast('Local data cleared. Syncing from cloud…');
-                } else {
-                  showToast('Local data cleared. Offline — will sync when online.');
-                }
-              } catch (e) {
-                showToast('Local data cleared. Sync will run when online.');
-              }
-            } catch (e) {
-              console.warn('[Settings] reset local data failed', e);
-              showToast('Failed to reset local data. Please try again.', 'error');
-            } finally {
-              setSyncSuspended(false);
-              setIsSigningOut(false);
-            }
-          },
-        },
-      ]
-    );
   };
 
   const handleContactSupport = () => {
@@ -497,40 +404,6 @@ const SettingsScreen = () => {
                   onPress={handleContactSupport}
                   lastItem
                 />
-              </View>
-            </Animated.View>
-
-            {/* 3. DANGER ZONE */}
-            <Animated.View style={getAnimStyle(3)}>
-              <View style={styles.dangerHeaderRow}>
-                <MaterialIcon
-                  name="error-outline"
-                  size={18}
-                  color={colors.accentRed || '#EF4444'}
-                />
-                <Text style={styles.dangerLabel}>DANGER ZONE</Text>
-              </View>
-
-              <View style={styles.dangerCard}>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
-                >
-                  <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={styles.dangerTitle}>Reset Local Data</Text>
-                    <Text style={styles.dangerDesc}>Clears SQLite data only.</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.dangerBtn}
-                    onPress={handleResetApp}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.dangerBtnText}>Reset</Text>
-                  </TouchableOpacity>
-                </View>
               </View>
             </Animated.View>
 

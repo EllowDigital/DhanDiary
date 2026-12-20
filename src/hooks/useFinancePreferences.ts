@@ -1,9 +1,14 @@
 import { useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getCategories, saveCategory, type CategoryRow } from '../db/categories';
-import { loadFinancePreferences, saveFinancePreferences, type CurrencySettings } from '../db/financePreferences';
+import {
+  loadFinancePreferences,
+  saveFinancePreferences,
+  type CurrencySettings,
+} from '../db/financePreferences';
 import { getSession } from '../db/session';
 import { scheduleSync } from '../services/syncManager';
+import { getIsSigningOut } from '../utils/authBoundary';
 import { DEFAULT_FINANCE_PREFERENCES } from '../utils/financePreferences';
 import { useAuth } from './useAuth';
 
@@ -13,7 +18,7 @@ export type CategoryEdit = Pick<CategoryRow, 'type' | 'name' | 'icon' | 'color'>
 
 export const useFinancePreferences = () => {
   const { user, loading } = useAuth();
-  const ownerId = loading ? null : user?.id ?? null;
+  const ownerId = loading ? null : (user?.id ?? null);
   const client = useQueryClient();
   const preferenceKey = ['finance-preferences', ownerId];
   const categoryKey = ['categories', ownerId];
@@ -46,24 +51,33 @@ export const useFinancePreferences = () => {
     const active = categories.filter((item) => !item.archived_at);
     return { ...settings.data, categories: [...new Set(active.map((item) => item.name))] };
   }, [settings.data, categories]);
-  const ready = !!ownerId && settings.isSuccess && catalog.isSuccess;
+  const settingsReady = !!ownerId && settings.isSuccess;
+  const catalogReady = settingsReady && catalog.isSuccess;
+  const settingsError = settings.isError || (!loading && !ownerId);
 
-  async function currentOwner() {
-    if (!ready || !ownerId || (await getSession())?.id !== ownerId) {
+  async function currentOwner(ready: boolean) {
+    const session = await getSession();
+    if (
+      getIsSigningOut() ||
+      !ready ||
+      !ownerId ||
+      session?.id !== ownerId ||
+      session?.clerk_id !== user?.clerk_id
+    ) {
       throw new Error('Reopen this screen to continue.');
     }
     return ownerId;
   }
 
   async function save(changes: Partial<CurrencySettings>) {
-    const owner = await currentOwner();
-    const next = await saveFinancePreferences(owner, { ...preferences, ...changes });
+    const owner = await currentOwner(settingsReady);
+    const next = await saveFinancePreferences(owner, changes);
+    await client.cancelQueries({ queryKey: preferenceKey, exact: true });
     client.setQueryData(preferenceKey, next);
-    await client.invalidateQueries({ queryKey: preferenceKey });
   }
 
   async function editCategory(edit: CategoryEdit) {
-    const owner = await currentOwner();
+    const owner = await currentOwner(catalogReady);
     const saved = await saveCategory({ ...edit, user_id: owner });
     await client.invalidateQueries({ queryKey: categoryKey });
     void scheduleSync({ source: 'auto' }).catch(() => {});
@@ -73,12 +87,17 @@ export const useFinancePreferences = () => {
   return {
     user,
     ownerId,
-    ready,
-    error: settings.isError || catalog.isError || (!loading && !ownerId),
+    ready: catalogReady,
+    error: settingsError || catalog.isError,
+    settingsReady,
+    settingsError,
+    catalogReady,
+    catalogError: catalog.isError,
+    retryCatalog: () => catalog.refetch(),
     preferences,
     categories,
     save,
     editCategory,
-    retry: () => settings.isSuccess ? catalog.refetch() : settings.refetch(),
+    retry: () => (settings.isSuccess ? catalog.refetch() : settings.refetch()),
   };
 };
