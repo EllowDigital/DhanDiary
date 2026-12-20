@@ -8,7 +8,7 @@ export const ALLOWED_CATEGORIES = [
   'Other',
 ] as const;
 
-export type Category = (typeof ALLOWED_CATEGORIES)[number];
+export type Category = string;
 
 export const DEFAULT_CATEGORY: Category = 'Food';
 export const FALLBACK_CATEGORY: Category = 'Other';
@@ -21,7 +21,19 @@ export const ensureCategory = (value?: string | null): Category => {
   if (!value) return FALLBACK_CATEGORY;
   const normalized = value.trim().toLowerCase();
   if (!normalized) return FALLBACK_CATEGORY;
-  return lookup.get(normalized) ?? FALLBACK_CATEGORY;
+  return lookup.get(normalized) ?? value.trim();
+};
+
+export const validateCustomCategory = (value: string): string => {
+  const name = value.trim();
+  const hasControl = Array.from(name).some((char) => {
+    const code = char.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
+  if (!name || name.length > 80 || hasControl) {
+    throw new Error('Enter a category name of 1–80 characters without control characters.');
+  }
+  return ensureCategory(name);
 };
 
 // Map categories to Material icon names used across the app.
@@ -42,5 +54,5 @@ export const getIconForCategory = (cat?: string | null): string => {
     utilities: 'lightbulb',
     other: 'category',
   };
-  return map[normalized] || 'category';
+  return Object.prototype.hasOwnProperty.call(map, normalized) ? map[normalized] : 'category';
 };

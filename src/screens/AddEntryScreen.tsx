@@ -28,8 +28,9 @@ import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
 import runInBackground from '../utils/background';
 import CategoryPickerModal from '../components/CategoryPickerModal';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
 import { colors } from '../utils/design';
-import { ALLOWED_CATEGORIES, DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
+import { DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
 import ScreenHeader from '../components/ScreenHeader';
 import { isIncome, toCanonical } from '../utils/transactionType';
 import { getTransactionByLocalId, TransactionRow } from '../db/transactions';
@@ -92,6 +93,7 @@ const AddEntryScreen: React.FC = () => {
   const effectiveUserId = user?.id || fallbackSession?.clerk_id || fallbackSession?.id;
 
   const { addEntry, updateEntry } = useEntries(effectiveUserId);
+  const { preferences, ready: preferencesReady } = useFinancePreferences();
   const { showToast } = useToast();
 
   // Params
@@ -105,6 +107,8 @@ const AddEntryScreen: React.FC = () => {
   const [note, setNote] = useState('');
   const [typeIndex, setTypeIndex] = useState(initialType);
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
+  const [currency, setCurrency] = useState('INR');
+  const displayCurrency = editingParamId ? currency : preferences.currency;
   const [date, setDate] = useState<Date>(new Date());
   const [saving, setSaving] = useState(false);
 
@@ -203,6 +207,7 @@ const AddEntryScreen: React.FC = () => {
             setNote(row.note ?? '');
             setTypeIndex(isIncome(row.type) ? 1 : 0);
             setCategory(ensureCategory(row.category));
+            setCurrency(row.currency || 'INR');
             const d = row.date || row.created_at;
             setDate(parseToDate(d));
             setEditingLocalId(String(row.id));
@@ -233,6 +238,7 @@ const AddEntryScreen: React.FC = () => {
                     setNote(row.note ?? '');
                     setTypeIndex(isIncome(row.type) ? 1 : 0);
                     setCategory(ensureCategory(row.category));
+                    setCurrency(row.currency || 'INR');
                     const d = row.date || row.created_at;
                     setDate(parseToDate(d));
                     setEditingLocalId(String(row.id));
@@ -255,6 +261,7 @@ const AddEntryScreen: React.FC = () => {
         setNote(row.note ?? '');
         setTypeIndex(isIncome(row.type) ? 1 : 0);
         setCategory(ensureCategory(row.category));
+        setCurrency(row.currency || 'INR');
 
         const d = row.date || row.created_at;
         setDate(parseToDate(d));
@@ -279,11 +286,19 @@ const AddEntryScreen: React.FC = () => {
       setNote('');
       // If user navigated via "Add Income" button, respect that type
       setTypeIndex(isIncome(route.params?.type) ? 1 : 0);
-      setCategory(DEFAULT_CATEGORY);
+      setCategory(preferences.categories[0] || DEFAULT_CATEGORY);
       setDate(new Date());
       setSaving(false);
     }
   }, [editingParamId, route.params?.type]);
+
+  useEffect(() => {
+    if (!editingParamId && preferencesReady) {
+      setCategory((current) =>
+        preferences.categories.includes(current) ? current : preferences.categories[0]
+      );
+    }
+  }, [editingParamId, preferences, preferencesReady]);
 
   // Clear params / editing state when the screen loses focus to avoid stale edit mode
   useFocusEffect(
@@ -315,19 +330,34 @@ const AddEntryScreen: React.FC = () => {
 
     // Clean Amount Input (remove commas, spaces)
     const cleanAmount = amount.replace(/,/g, '').trim();
-    const parsedAmount = parseFloat(cleanAmount);
+    const parsedAmount = Number(cleanAmount);
 
-    if (!cleanAmount || isNaN(parsedAmount) || parsedAmount <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than 0.');
+    if (
+      !/^\d+(?:\.\d{1,2})?$/.test(cleanAmount) ||
+      !Number.isFinite(parsedAmount) ||
+      parsedAmount <= 0 ||
+      !Number.isSafeInteger(Math.round(parsedAmount * 100))
+    ) {
+      Alert.alert('Invalid Amount', 'Enter a positive amount with up to two decimal places.');
       return;
     }
+
+    if (!editingParamId && !preferencesReady) {
+      Alert.alert('Preferences unavailable', 'Sign in and load your transaction preferences.');
+      return;
+    }
+    if (!editingParamId && !preferences.categories.includes(category)) {
+      Alert.alert('Choose category', 'Select a category from Settings.');
+      return;
+    }
+    if (editingParamId && !editingLocalId) return;
 
     const payload = {
       amount: parsedAmount,
       type: toCanonical(activeType.value),
       category: ensureCategory(category),
       note: note.trim(),
-      currency: 'INR',
+      ...(!editingLocalId ? { currency: preferences.currency } : {}),
       date: date.toISOString(),
     };
 
@@ -428,10 +458,12 @@ const AddEntryScreen: React.FC = () => {
               <Animated.View
                 style={[styles.amountCard, { backgroundColor: themeBg, borderColor: themeBorder }]}
               >
-                <Text style={[styles.inputLabel, { color: activeType.color }]}>AMOUNT</Text>
+                <Text style={[styles.inputLabel, { color: activeType.color }]}>
+                  {editingParamId ? 'AMOUNT · ORIGINAL CURRENCY' : 'AMOUNT · SETTINGS DEFAULT'}
+                </Text>
                 <View style={styles.amountInputRow}>
                   <Animated.Text style={[styles.currencySymbol, { color: themeColor }]}>
-                    ₹
+                    {displayCurrency}
                   </Animated.Text>
                   <TextInput
                     value={amount}
@@ -440,7 +472,7 @@ const AddEntryScreen: React.FC = () => {
                     placeholderTextColor="rgba(0,0,0,0.2)"
                     keyboardType="numeric"
                     style={[styles.amountInput, { color: activeType.color }]}
-                    autoFocus={!editingLocalId} // Only auto-focus on fresh entry
+                    accessibilityLabel={`Amount in ${displayCurrency}`}
                   />
                 </View>
               </Animated.View>
@@ -500,7 +532,7 @@ const AddEntryScreen: React.FC = () => {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.chipScroll}
               >
-                {ALLOWED_CATEGORIES.map((cat) => (
+                {preferences.categories.map((cat) => (
                   <Pressable
                     key={cat}
                     style={[
@@ -530,7 +562,7 @@ const AddEntryScreen: React.FC = () => {
               title={editingLocalId ? 'Update Transaction' : 'Add Transaction'}
               onPress={handleSave}
               loading={saving}
-              disabled={saving}
+              disabled={saving || (!editingParamId && !preferencesReady)}
               icon={
                 <MaterialIcon name="check" size={22} color="white" style={{ marginRight: 8 }} />
               }
@@ -544,6 +576,7 @@ const AddEntryScreen: React.FC = () => {
       {/* --- MODALS --- */}
       <CategoryPickerModal
         visible={categoryModalVisible}
+        categories={editingParamId ? [...preferences.categories, category] : preferences.categories}
         onClose={() => setCategoryModalVisible(false)}
         onSelect={(c) => {
           setCategory(c);
@@ -569,7 +602,13 @@ export default AddEntryScreen;
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background || '#F8FAFC' },
-  contentWrapper: { flex: 1, justifyContent: 'space-between' },
+  contentWrapper: {
+    flex: 1,
+    justifyContent: 'space-between',
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
+  },
   scrollContent: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 40 },
 
   /* TOGGLE */
@@ -611,8 +650,15 @@ const styles = StyleSheet.create({
   },
   inputLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginBottom: 8, opacity: 0.8 },
   amountInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  currencySymbol: { fontSize: 32, fontWeight: '700', marginRight: 4 },
-  amountInput: { fontSize: 42, fontWeight: '800', minWidth: 100, textAlign: 'center', padding: 0 },
+  currencySymbol: { fontSize: 22, fontWeight: '700', marginRight: 8 },
+  amountInput: {
+    fontSize: 36,
+    fontWeight: '800',
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'center',
+    padding: 0,
+  },
 
   /* GRID */
   gridContainer: { gap: 12, marginBottom: 24 },

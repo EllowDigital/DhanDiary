@@ -27,3 +27,16 @@ test('Excel export writes a readable statement and category summary', async () =
   expect(workbook.Sheets.Summary.A6.v).toBe('Travel');
   expect(workbook.Sheets.Summary.D6.v).toBe(65);
 });
+
+test.each(['pdf', 'excel'] as const)('rejects mixed currencies in %s summaries', async (format) => {
+  await expect(
+    exportToFile(
+      format,
+      [
+        { date: '2026-03-01', type: 'income', category: 'Travel', amount: 100, currency: 'INR' },
+        { date: '2026-03-02', type: 'expense', category: 'Travel', amount: 35, currency: 'USD' },
+      ],
+      { title: 'Mixed report', periodLabel: 'March 2026' }
+    )
+  ).rejects.toThrow('Mixed currencies');
+});

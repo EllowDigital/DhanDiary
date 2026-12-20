@@ -23,8 +23,7 @@ export default ({ config }) => {
   return {
     ...config,
 
-    // App versioning
-    version: '2.5.2',
+    // Version and native build numbers are inherited from app.json.
 
     // Required for Clerk + OAuth (no proxy)
     scheme: 'dhandiary',
@@ -35,12 +34,6 @@ export default ({ config }) => {
     android: {
       ...config.android,
       package: 'com.ellowdigital.dhandiary',
-      versionCode: 252,
-    },
-
-    ios: {
-      ...config.ios,
-      buildNumber: '252',
     },
 
     extra: {

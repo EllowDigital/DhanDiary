@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci
+      - name: Test additive SQLite migration on synthetic data
+        run: node scripts/test-finance-migration.js
       - name: Formatting, lint and TypeScript
         run: npm run check
       - name: Unit tests

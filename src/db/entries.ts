@@ -1,222 +1,49 @@
-import { query } from '../api/neonClient';
-// lightweight UUID helpers (avoid importing ESM-only 'uuid' in tests)
-const uuidValidate = (s: any) =>
-  typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
+import type { TransactionRow } from './transactions';
 
-const uuidv4 = () => {
-  // Simple v4 generator (sufficient for client-side IDs)
-  const hex = () =>
-    Math.floor((1 + Math.random()) * 0x10000)
-      .toString(16)
-      .substring(1);
-  return `${hex()}${hex()}-${hex()}-${hex()}-${hex()}-${hex()}${hex()}${hex()}`;
+export type LocalEntry = {
+  local_id: string;
+  remote_id?: string | null;
+  user_id: string;
+  type: 'income' | 'expense' | 'in' | 'out';
+  amount: number;
+  amount_minor?: string | null;
+  amount_scale?: number | null;
+  currency: string;
+  category?: string | null;
+  category_id?: string | null;
+  note?: string | null;
+  date?: string | null;
+  created_at?: string | number | null;
+  updated_at?: string | number | null;
+  deleted_at?: string | null;
+  server_version?: number;
+  sync_status?: number;
+  need_sync?: number;
+  is_synced?: boolean;
+  is_deleted?: boolean;
 };
 
-// lazy import to avoid circular at runtime; used when mapping clerk id -> neon uuid
-const mapClerkToNeon = async (clerkId: string) => {
-  try {
-    const mod = require('../services/clerkUserSync');
-    if (mod && typeof mod.syncClerkUserToNeon === 'function') {
-      const res = await mod.syncClerkUserToNeon({ id: clerkId, emailAddresses: [], fullName: '' });
-      if (!res) return null;
-      // If the bridge returned an offline fallback, treat it as a mapping failure.
-      if (res.isOfflineFallback) {
-        console.warn('[mapClerkToNeon] bridge returned offline fallback for clerkId', clerkId);
-        return null;
-      }
-      return res.uuid || null;
-    }
-  } catch (e) {}
-  return null;
-};
-
-export type LocalEntry = any;
-
-const mapRowToLocal = (r: any): LocalEntry => ({
-  local_id: String(r.id),
-  remote_id: String(r.id),
-  user_id: r.user_id,
-  type: r.type,
-  amount: Number(r.amount),
-  category: r.category,
-  note: r.note,
-  currency: r.currency,
-  created_at: r.created_at,
-  updated_at: r.updated_at,
-  date: r.date,
-  need_sync: false,
-});
-
-export const getEntries = async (userId: string) => {
-  if (!userId || !uuidValidate(userId)) return [];
-  const rows = await query(
-    `SELECT id, user_id, type, amount, category, note, currency, created_at, updated_at, date FROM transactions WHERE user_id = $1 AND (deleted_at IS NULL) ORDER BY updated_at DESC LIMIT 1000`,
-    [userId]
-  );
-  return (rows || []).map(mapRowToLocal);
-};
-
-export const addLocalEntry = async (entry: any) => {
-  // Ensure we have a valid Neon user id. If caller passed a Clerk id (non-UUID),
-  // attempt to map it to a Neon UUID via the bridge. If mapping fails, abort.
-  let userId = entry.user_id;
-  if (!userId) throw new Error('Missing user_id for entry');
-  if (!uuidValidate(userId)) {
-    const mapped = await mapClerkToNeon(userId);
-    if (mapped) userId = mapped;
-    else {
-      console.error('[addLocalEntry] user_id is not a valid Neon UUID and mapping failed', userId);
-      throw new Error('Invalid user id for remote insert');
-    }
-  }
-
-  // Ensure client_id exists
-  const clientId = entry.client_id && uuidValidate(entry.client_id) ? entry.client_id : uuidv4();
-
-  // Normalize date only. Do NOT send `updated_at` or `created_at` from client;
-  // let the DB trigger set those columns (server-side). This avoids timestamptz/bigint
-  // mismatches when syncing.
-  const dateIso = entry.date
-    ? typeof entry.date === 'string'
-      ? entry.date
-      : new Date(entry.date).toISOString()
-    : new Date().toISOString();
-
-  const res = await query(
-    `INSERT INTO transactions (user_id, client_id, type, amount, category, note, currency, date) VALUES ($1,$2,$3,$4::numeric,$5,$6,$7,$8::timestamptz) RETURNING id, user_id, type, amount, category, note, currency, created_at, updated_at, date, client_id`,
-    [
-      userId,
-      clientId,
-      entry.type,
-      Number(entry.amount),
-      entry.category,
-      entry.note || null,
-      entry.currency || 'INR',
-      dateIso,
-    ]
-  );
-  const row = res && res[0];
-  return row ? mapRowToLocal(row) : null;
-};
-
-export const updateLocalEntry = async (localId: string, updates: any) => {
-  const fields: string[] = [];
-  const params: any[] = [];
-  let idx = 1;
-  if (updates.type !== undefined) {
-    fields.push(`type = $${idx++}::text`);
-    params.push(updates.type);
-  }
-  if (updates.amount !== undefined) {
-    fields.push(`amount = $${idx++}::numeric`);
-    params.push(Number(updates.amount));
-  }
-  if (updates.category !== undefined) {
-    fields.push(`category = $${idx++}::text`);
-    params.push(updates.category);
-  }
-  if (updates.note !== undefined) {
-    fields.push(`note = $${idx++}::text`);
-    params.push(updates.note);
-  }
-  if (updates.date !== undefined) {
-    // Accept ISO string, Date, or null; store as timestamptz
-    fields.push(`date = CASE WHEN $${idx} IS NULL THEN NULL ELSE $${idx}::timestamptz END`);
-    const d =
-      updates.date === null
-        ? null
-        : typeof updates.date === 'string'
-          ? updates.date
-          : new Date(updates.date).toISOString();
-    params.push(d);
-    idx++;
-  }
-  if (fields.length === 0) return null;
-  params.push(localId);
-  const sql = `UPDATE transactions SET ${fields.join(',')}, updated_at = now() WHERE id = $${idx}::uuid RETURNING id, user_id, type, amount, category, note, currency, created_at, updated_at, date`;
-  const res = await query(sql, params);
-  const row = res && res[0];
-  return row ? mapRowToLocal(row) : null;
-};
-
-export const markEntryDeleted = async (localId: string) => {
-  const res = await query(
-    `UPDATE transactions SET deleted_at = now(), need_sync = false, updated_at = now() WHERE id = $1 RETURNING id, user_id, type, amount, category, note, currency, created_at, updated_at, date`,
-    [localId]
-  );
-  const row = res && res[0];
-  return row ? mapRowToLocal(row) : null;
-};
-
-export const markEntrySynced = async (
-  _localId: string,
-  _remoteId?: string,
-  _serverVersion?: number,
-  _syncedUpdatedAt?: string | null
-) => {
-  // In online-only mode, entries are directly created on Neon; nothing to mark locally.
-  return null;
-};
-
-export const deleteLocalEntry = async (localId: string) => {
-  // Soft-delete on remote
-  return await markEntryDeleted(localId);
-};
-
-export const getEntryByLocalId = async (localId: string) => {
-  const res = await query(
-    `SELECT id, user_id, type, amount, category, note, currency, created_at, updated_at, date FROM transactions WHERE id = $1 AND (deleted_at IS NULL) LIMIT 1`,
-    [localId]
-  );
-  const row = res && res[0];
-  return row ? mapRowToLocal(row) : null;
-};
-
-export const getLocalByRemoteId = async (remoteId: string) => {
-  return await getEntryByLocalId(remoteId);
-};
-
-export const upsertLocalFromRemote = async (_remote: any) => {
-  // Pull logic handles remote rows; no local DB writes required.
-  return null;
-};
-
-export const getLocalByClientId = async (_clientId: string) => {
-  // Client-side client_id mapping is not used in online-only mode.
-  return null;
-};
-
-export const getUnsyncedEntries = async () => [];
-
-export async function* fetchEntriesGenerator(userId: string, pageSize: number = 1000) {
-  if (!userId || !uuidValidate(userId)) return;
-  const rows = await query(
-    `SELECT id, user_id, type, amount, category, note, currency, created_at, updated_at, date FROM transactions WHERE user_id = $1 AND (deleted_at IS NULL) ORDER BY updated_at DESC`,
-    [userId]
-  );
-  yield (rows || []).map(mapRowToLocal);
+// Older layouts used both Unix seconds and milliseconds. Never substitute
+// today's date for a missing or unparseable value.
+export function dateAsIso(value: string | number | null | undefined): string | null {
+  if (value == null || value === '') return null;
+  const raw = String(value);
+  const time = /^\d+$/.test(raw) ? Number(raw) * (raw.length === 10 ? 1000 : 1) : Date.parse(raw);
+  const date = new Date(time);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
-export const getSummary = async (period: 'daily' | 'monthly', key: string) => {
-  // legacy stub — the app reads summaries via `src/db/localDb.getSummary` in online-only mode.
-  return { total: 0 };
-};
-
-export const markLocalDeletedByRemoteId = async (remoteId: string) => {
-  return await markEntryDeleted(remoteId);
-};
-
-export default {
-  getEntries,
-  addLocalEntry,
-  updateLocalEntry,
-  markEntryDeleted,
-  markEntrySynced,
-  getEntryByLocalId,
-  getLocalByRemoteId,
-  upsertLocalFromRemote,
-  markLocalDeletedByRemoteId,
-  getLocalByClientId,
-  getUnsyncedEntries,
-  deleteLocalEntry,
-};
+export function toLocalEntry(row: TransactionRow): LocalEntry {
+  const { id, ...entry } = row;
+  const synced = row.sync_status === 1 && !row.need_sync;
+  return {
+    ...entry,
+    local_id: id,
+    remote_id: synced || row.server_version > 0 ? id : null,
+    currency: row.currency ?? 'INR',
+    date: dateAsIso(row.date) ?? dateAsIso(row.created_at),
+    created_at: dateAsIso(row.created_at),
+    is_synced: synced,
+    is_deleted: row.deleted_at != null || row.sync_status === 2,
+  };
+}

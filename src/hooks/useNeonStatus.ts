@@ -23,6 +23,7 @@ export const useNeonStatus = (refreshMs = 6000) => {
     };
 
     refresh();
+    if (!getNeonHealth().isConfigured) return;
     const interval = setInterval(refresh, refreshMs);
 
     return () => {

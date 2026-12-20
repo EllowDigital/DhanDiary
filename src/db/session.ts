@@ -1,9 +1,11 @@
 import AsyncStorage from '../utils/AsyncStorageWrapper';
 import { notifySessionChanged } from '../utils/sessionEvents';
 import { isUuid, uuidv4 } from '../utils/uuid';
+import { initDB } from './sqlite';
+import { getFirstAsync, runAsync } from './sqliteClient';
 
 export type Session = {
-  id: string; // internal UUID used by app for Neon queries
+  id: string; // stable device-local UUID, independent of remote identity
   name: string;
   email: string;
   clerk_id?: string | null; // original Clerk id when available
@@ -25,11 +27,30 @@ export const getSession = async (): Promise<Session> => {
   }
 };
 
-/**
- * Persist a session. If `id` is not a valid UUID (e.g., Clerk id or temporary
- * token), we generate an internal UUID and store the original value under
- * `clerk_id` so Neon queries always receive a valid UUID.
- */
+// Only an exact provider subject can claim its own legacy local session.
+// A name, email or arbitrary owner found in the ledger is never evidence.
+export async function getOrCreateLocalOwner(clerkId: string): Promise<string> {
+  if (!clerkId || clerkId.trim() !== clerkId) throw new Error('Sign in to open this ledger.');
+  await initDB();
+  const read = () =>
+    getFirstAsync<{ user_id: string }>('SELECT user_id FROM local_owners WHERE clerk_id = ?', [
+      clerkId,
+    ]);
+  const mapped = await read();
+  if (mapped) return mapped.user_id;
+  const session = await getSession();
+  const owner = session?.clerk_id === clerkId && isUuid(session.id) ? session.id : uuidv4();
+  // Concurrent requests for the same verified subject must converge. A UUID
+  // already linked to another subject is a hard error, never a reassignment.
+  await runAsync(
+    'INSERT INTO local_owners(clerk_id,user_id) VALUES (?,?) ON CONFLICT(clerk_id) DO NOTHING',
+    [clerkId, owner]
+  );
+  const result = await read();
+  if (!result) throw new Error('Unable to open local account.');
+  return result.user_id;
+}
+
 export const saveSession = async (
   id: string,
   name: string,
@@ -47,19 +68,16 @@ export const saveSession = async (
       if (raw) existing = JSON.parse(raw);
     } catch (e) {}
 
-    let payload: any = { name: name || '', email: email || '' };
-    if (isUuid(id)) {
-      payload.id = id;
-      // Prefer explicitly provided clerkId; otherwise preserve existing stored clerk_id.
-      const nextClerk = typeof clerkId !== 'undefined' ? clerkId : existing?.clerk_id;
-      if (nextClerk) payload.clerk_id = nextClerk;
-    } else {
-      // Backward compatibility:
-      // - Older call sites pass a provider id (e.g., Clerk user id) as `id`.
-      // - We generate an internal UUID for local SQLite + future Neon mapping.
-      payload.id = uuidv4();
-      payload.clerk_id = typeof clerkId !== 'undefined' ? clerkId : id;
-    }
+    const subject = clerkId ?? (!isUuid(id) ? id : existing?.id === id ? existing.clerk_id : null);
+    const owner = subject ? await getOrCreateLocalOwner(subject) : id;
+    if (!isUuid(owner)) throw new Error('Invalid local account.');
+    const payload: NonNullable<Session> = {
+      id: owner,
+      name: name || '',
+      email: email || '',
+      clerk_id: subject,
+    };
+    if (existing?.id !== owner) existing = null;
 
     // Determine resulting image fields:
     // - If caller provided `image`/`imageUrl` (including explicit null), use it.
@@ -75,7 +93,7 @@ export const saveSession = async (
       notifySessionChanged();
     } catch (e) {}
   } catch (e) {
-    console.error('[Session] Failed to save session', e);
+    throw new Error('Unable to save local session.', { cause: e });
   }
 };
 
@@ -134,6 +152,7 @@ export const getAccountDeletedAt = async (): Promise<string | null> => {
 
 export default {
   getSession,
+  getOrCreateLocalOwner,
   saveSession,
   clearSession,
   setNoGuestMode,

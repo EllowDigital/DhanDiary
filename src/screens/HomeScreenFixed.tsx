@@ -26,6 +26,8 @@ import { useAuth } from '../hooks/useAuth';
 import { getSession } from '../db/session';
 import { subscribeSession } from '../utils/sessionEvents';
 import { useEntries } from '../hooks/useEntries';
+import { useFinancePreferences } from '../hooks/useFinancePreferences';
+import { currencyOf, entriesForCurrency, formatLedgerAmount } from '../utils/financePreferences';
 import useDelayedLoading from '../hooks/useDelayedLoading';
 import UserAvatar from '../components/UserAvatar';
 import { dayjsFrom, formatDate } from '../utils/date';
@@ -60,21 +62,12 @@ interface Transaction {
   amount: number | string;
   type: 'in' | 'out';
   category?: string;
+  currency?: string;
   note?: string;
   date: string | Date;
 }
 
 // --- FORMATTING UTILS ---
-const formatInrNumber = (value: number): string => {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return '0';
-  return Math.round(n).toLocaleString('en-IN');
-};
-
-const formatInrWithSymbol = (value: number): string => {
-  return `₹${formatInrNumber(value)}`;
-};
-
 // --- SUB-COMPONENTS ---
 
 // 1. WAVE CHART
@@ -172,7 +165,8 @@ const CleanPieChart = React.memo(({ data, width }: { data: any[]; width: number 
 });
 
 // 3. RANK LIST
-const RankList = React.memo(({ data, total }: { data: any[]; total: number }) => (
+type RankListProps = { data: any[]; total: number; currency: string };
+const RankList = React.memo(({ data, total, currency }: RankListProps) => (
   <View style={styles.rankContainer}>
     {data.length === 0 ? (
       <Text style={[styles.emptyText, { textAlign: 'center', marginVertical: 20 }]}>
@@ -192,7 +186,7 @@ const RankList = React.memo(({ data, total }: { data: any[]; total: number }) =>
                 <Text style={styles.rankPercent}>{Math.round(percent)}%</Text>
                 <Text style={styles.rankAmt}>
                   {' '}
-                  (₹{Math.round(item.population).toLocaleString()})
+                  ({formatLedgerAmount(item.population, currency)})
                 </Text>
               </View>
             </View>
@@ -245,7 +239,8 @@ const TransactionItem = React.memo(
         </View>
         <View style={styles.txnRight}>
           <Text style={[styles.txnAmount, { color: isInc ? COLORS.success : COLORS.textMain }]}>
-            {isInc ? '+' : '-'}₹{amount.toLocaleString()}
+            {isInc ? '+' : '-'}
+            {formatLedgerAmount(amount, currencyOf(item))}
           </Text>
           <Text style={styles.txnDate}>{dayjsFrom(item.date).format('h:mm A')}</Text>
         </View>
@@ -260,7 +255,9 @@ const HomeScreen = () => {
   const { user } = useAuth();
   const [fallbackSession, setFallbackSession] = useState<any>(null);
 
-  const { entries, isLoading, refetch } = useEntries(user?.id);
+  const { entries, isLoading, isRefetching, refetch } = useEntries(user?.id);
+  const { preferences } = useFinancePreferences();
+  const ledgerCurrency = preferences.currency;
   const showLoading = useDelayedLoading(Boolean(isLoading), 300);
 
   const { width: screenWidth } = useWindowDimensions();
@@ -332,7 +329,7 @@ const HomeScreen = () => {
 
   // --- DATA PROCESSING ---
   const { stats, chartData, recentEntries } = useMemo(() => {
-    const rawEntries = (entries || []) as any[];
+    const rawEntries = entriesForCurrency((entries || []) as any[], ledgerCurrency);
     const cutOffMs =
       period === 'week'
         ? dayjs().subtract(6, 'day').startOf('day').valueOf()
@@ -341,7 +338,7 @@ const HomeScreen = () => {
     const wavePoints =
       period === 'week' ? new Array(7).fill(0) : new Array(dayjs().daysInMonth()).fill(0);
     const DAY_MS = 24 * 60 * 60 * 1000;
-    const catMap: Record<string, number> = {};
+    const catMap: Record<string, number> = Object.create(null);
 
     let totalInAll = 0;
     let totalOutAll = 0;
@@ -379,7 +376,7 @@ const HomeScreen = () => {
 
       // Chart Data Logic
       const dayStartMs = dayjs(ts).startOf('day').valueOf();
-      if (dayStartMs < cutOffMs) continue;
+      if (!Number.isFinite(dayStartMs) || dayStartMs < cutOffMs) continue;
 
       if (isInc) periodIn += amount;
       if (isExp) periodOut += amount;
@@ -414,7 +411,7 @@ const HomeScreen = () => {
       chartData: { wave: wavePoints, pie: piePoints },
       recentEntries: topRecent.map((x) => x.e),
     };
-  }, [entries, period]);
+  }, [entries, period, ledgerCurrency]);
 
   const header = useMemo(
     () => (
@@ -459,7 +456,7 @@ const HomeScreen = () => {
 
             <View style={styles.cardInner}>
               <View style={styles.cardHeader}>
-                <Text style={styles.balanceLabel}>Total Balance</Text>
+                <Text style={styles.balanceLabel}>Total Balance ({ledgerCurrency})</Text>
                 <TouchableOpacity
                   onPress={() => setShowBalance(!showBalance)}
                   style={styles.eyeBtn}
@@ -473,9 +470,8 @@ const HomeScreen = () => {
               </View>
 
               <View style={styles.balanceRow}>
-                <Text style={styles.currencySymbol}>₹</Text>
                 <Text style={styles.balanceAmount} numberOfLines={1} adjustsFontSizeToFit>
-                  {showBalance ? formatInrNumber(stats.bal) : '••••••'}
+                  {showBalance ? formatLedgerAmount(stats.bal, ledgerCurrency) : '••••••'}
                 </Text>
               </View>
 
@@ -497,7 +493,7 @@ const HomeScreen = () => {
                       Income {period === 'week' ? '(7d)' : '(Mo)'}
                     </Text>
                     <Text style={styles.statValue}>
-                      {showBalance ? formatInrWithSymbol(stats.in) : '••••'}
+                      {showBalance ? formatLedgerAmount(stats.in, ledgerCurrency) : '••••'}
                     </Text>
                   </View>
                 </View>
@@ -512,7 +508,7 @@ const HomeScreen = () => {
                       Expense {period === 'week' ? '(7d)' : '(Mo)'}
                     </Text>
                     <Text style={styles.statValue}>
-                      {showBalance ? formatInrWithSymbol(stats.out) : '••••'}
+                      {showBalance ? formatLedgerAmount(stats.out, ledgerCurrency) : '••••'}
                     </Text>
                   </View>
                 </View>
@@ -585,7 +581,9 @@ const HomeScreen = () => {
           <View style={styles.chartBody}>
             {chartType === 'wave' && <CleanWaveChart data={chartData.wave} width={CHART_WIDTH} />}
             {chartType === 'pie' && <CleanPieChart data={chartData.pie} width={CHART_WIDTH} />}
-            {chartType === 'list' && <RankList data={chartData.pie} total={stats.out} />}
+            {chartType === 'list' && (
+              <RankList data={chartData.pie} total={stats.out} currency={ledgerCurrency} />
+            )}
           </View>
         </View>
 
@@ -608,6 +606,7 @@ const HomeScreen = () => {
       period,
       chartType,
       chartData,
+      ledgerCurrency,
       CHART_WIDTH,
       handleToggleChart,
       handleTogglePeriod,
@@ -643,8 +642,10 @@ const HomeScreen = () => {
           ListHeaderComponent={header}
           refreshControl={
             <RefreshControl
-              refreshing={Boolean(isLoading)}
-              onRefresh={refetch}
+              refreshing={Boolean(isLoading || isRefetching)}
+              onRefresh={async () => {
+                await refetch();
+              }}
               tintColor={COLORS.primary}
             />
           }

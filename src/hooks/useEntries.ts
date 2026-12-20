@@ -18,6 +18,7 @@ import { subscribeSession } from '../utils/sessionEvents';
 import { getSession, saveSession } from '../db/session';
 import { resetRoot } from '../utils/rootNavigation';
 import { ensureCategory, DEFAULT_CATEGORY } from '../constants/categories';
+import { supportsLedgerCurrency } from '../utils/financePreferences';
 import { toCanonical, isIncome } from '../utils/transactionType';
 import { scheduleSync } from '../services/syncManager';
 import { uuidv4 } from '../utils/uuid';
@@ -295,6 +296,7 @@ export const useEntries = (userId?: string | null) => {
   const {
     data: entries,
     isLoading,
+    isRefetching,
     refetch,
   } = useQuery<LocalEntry[], Error>({
     queryKey: ['entries', resolvedId],
@@ -318,7 +320,7 @@ export const useEntries = (userId?: string | null) => {
             r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
           ),
           updated_at: normalizeUpdatedAt(r.updated_at),
-          currency: 'INR',
+          currency: r.currency || 'INR',
           sync_status: Number(r.sync_status ?? 0),
           need_sync: Number(r.need_sync ?? 0),
           deleted_at: r.deleted_at ?? null,
@@ -412,6 +414,10 @@ export const useEntries = (userId?: string | null) => {
       > & { local_id?: string }
     ) => {
       const sid = await resolveUserId(userId);
+      if (!sid) throw new Error('No active local account');
+      if (!supportsLedgerCurrency(entry.currency || 'INR')) {
+        throw new Error('Unsupported currency');
+      }
       const now = new Date().toISOString();
 
       const created = normalizeDate((entry as any).date || (entry as any).created_at, now);
@@ -424,6 +430,7 @@ export const useEntries = (userId?: string | null) => {
         type: toCanonical((entry as any).type),
         amount: Number((entry as any).amount) || 0,
         category: ensureCategory(entry.category),
+        currency: entry.currency || 'INR',
         note: entry.note || null,
         date: created,
         sync_status: 0, // Pending sync
@@ -484,6 +491,7 @@ export const useEntries = (userId?: string | null) => {
         updates.date !== undefined ? normalizeDate(updates.date, null as any) : undefined;
 
       const sid = await resolveUserId(userId);
+      if (!sid) throw new Error('No active local account');
       // Build update payload for sqlite
       const payload: Partial<TransactionRow> = {
         id: local_id,
@@ -592,6 +600,7 @@ export const useEntries = (userId?: string | null) => {
   return {
     entries: entries as LocalEntry[] | undefined,
     isLoading,
+    isRefetching,
     addEntry: addEntryMutation.mutateAsync,
     updateEntry: updateEntryMutation.mutateAsync,
     deleteEntry: deleteEntryMutation.mutateAsync,

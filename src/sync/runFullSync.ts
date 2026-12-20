@@ -2,6 +2,7 @@ import pushToNeon from './pushToNeon';
 import pullFromNeon from './pullFromNeon';
 import retryWithBackoff from './retry';
 import { getSession } from '../db/session';
+import { getNeonHealth } from '../api/neonClient';
 import { throwIfSyncCancelled } from './syncCancel';
 
 /**
@@ -26,7 +27,10 @@ const isJest = typeof process !== 'undefined' && !!process.env?.JEST_WORKER_ID;
  * - This function is safe to call manually and from background schedulers.
  */
 export type RunFullSyncResult =
-  | { status: 'skipped'; reason: 'already_running' | 'throttled' | 'no_session' | 'cancelled' }
+  | {
+      status: 'skipped';
+      reason: 'already_running' | 'throttled' | 'no_session' | 'cancelled' | 'not_configured';
+    }
   | {
       status: 'ran';
       pushed?: any;
@@ -51,6 +55,7 @@ export async function runFullSync(options?: { force?: boolean }): Promise<RunFul
   // Guard: don’t hit Neon if there is no valid logged-in session.
   // This avoids noisy warnings while user is on the login screen.
   if (!isJest) {
+    if (!getNeonHealth().isConfigured) return { status: 'skipped', reason: 'not_configured' };
     try {
       const sess: any = await getSession();
       if (!isUuid(sess?.id)) {
