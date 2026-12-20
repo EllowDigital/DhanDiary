@@ -1,344 +1,703 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ReportChoices,
-  ReportFrame,
-  type ReportProps,
-  useReportConversion,
-  useReportPeriod,
-} from '../components/ReportControls';
-import DailyTrendChart from '../components/charts/DailyTrendChart';
-import { aggregateWithPreferSummary } from '../services/aggregates';
-import type { StatResult } from '../utils/asyncAggregator';
-import { waitForIdle } from '../utils/background';
-import { colors } from '../utils/design';
-import { formatLedgerAmount } from '../utils/financePreferences';
+  View,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  Animated,
+  LayoutAnimation,
+  Platform,
+  Pressable,
+  StatusBar,
+  UIManager,
+  useWindowDimensions,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Text } from '@rneui/themed';
+import { useEntries } from '../hooks/useEntries';
+import { useAuth } from '../hooks/useAuth';
+import { subscribeEntries } from '../utils/dbEvents';
+import dayjs from 'dayjs';
+import { getStartDateForFilter, getDaysCountForFilter } from '../utils/stats';
+import { BarChart, PieChart } from 'react-native-chart-kit';
+import { colors, spacing } from '../utils/design';
+import { ensureCategory } from '../constants/categories';
+import ScreenHeader from '../components/ScreenHeader';
+import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 
-const palette = [colors.primary, '#059669', '#D97706', '#7C3AED', '#64748B'];
-
-function Breakdown({
-  stats,
-  categories,
-  locale,
-}: {
-  stats: StatResult;
-  categories: ReportProps['categories'];
-  locale: string;
-}) {
-  const [choice, setChoice] = useState<'Income' | 'Expenses'>();
-  const mode = choice ?? (stats.pieData.length ? 'Expenses' : 'Income');
-  const expense = mode === 'Expenses';
-  const total = expense ? stats.totalOut : stats.totalIn;
-  const items = expense ? stats.pieData : stats.incomeData;
-  const byId = useMemo(() => new Map(categories.map((row) => [row.id, row])), [categories]);
-  const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
-  const circumference = Math.PI * 116;
-  let offset = 0;
-  const slices = items.map((item, i) => {
-    const category = item.id ? byId.get(item.id) : undefined;
-    const color = category?.color || palette[i % palette.length];
-    const fraction = total ? item.value / total : 0;
-    const start = offset;
-    offset += fraction * circumference;
-    return { ...item, color, fraction, start };
-  });
-
-  return (
-    <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.heading}>
-        By category
-      </Text>
-      <ReportChoices<'Expenses' | 'Income'>
-        label="Category totals"
-        options={['Expenses', 'Income']}
-        selected={mode}
-        onSelect={setChoice}
-      />
-      {total > 0 && (
-        <View style={styles.ring}>
-          <Svg width={160} height={160}>
-            {slices.map((item) =>
-              item.fraction > 0 ? (
-                <Circle
-                  key={item.name}
-                  cx={80}
-                  cy={80}
-                  r={58}
-                  fill="none"
-                  stroke={item.color}
-                  strokeWidth={25}
-                  strokeDasharray={[item.fraction * circumference, circumference]}
-                  strokeDashoffset={-item.start}
-                  transform="rotate(-90 80 80)"
-                />
-              ) : null
-            )}
-          </Svg>
-          <View style={styles.center}>
-            <Text style={styles.code}>{stats.currency}</Text>
-          </View>
-        </View>
-      )}
-      {!items.length ? (
-        <Text style={styles.note}>No {mode.toLowerCase()} for this period.</Text>
-      ) : (
-        <>
-          {slices.map((item) => (
-            <View style={styles.category} key={item.name} accessible>
-              <View style={styles.categoryLabel}>
-                <View style={[styles.dot, { backgroundColor: item.color }]} />
-                <Text style={styles.categoryName}>{item.name}</Text>
-              </View>
-              <Text style={styles.amount}>
-                {formatLedgerAmount(item.amount, stats.currency, locale)}
-              </Text>
-              <Text style={styles.note}>
-                {percent.format(item.fraction)} · {item.count.toLocaleString(locale)}{' '}
-                {item.count === 1 ? 'transaction' : 'transactions'}
-              </Text>
-            </View>
-          ))}
-          <Text style={styles.note}>
-            Grouped by the original category name. Use the category filter to see an individual
-            total.
-          </Text>
-        </>
-      )}
-    </View>
-  );
+// --- CONFIG ---
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-function Summary({
-  stats,
-  locale,
-  categories,
-  estimated,
-}: {
-  stats: StatResult;
-  locale: string;
-  categories: ReportProps['categories'];
-  estimated: boolean;
-}) {
-  const { currency, exact } = stats;
-  const money = (value: string) => formatLedgerAmount(value, currency, locale);
-  const savings = stats.totalIn
-    ? new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 2 }).format(
-        stats.savingsRate / 100
-      )
-    : '—';
-  return (
-    <>
-      <View style={styles.card}>
-        <Text style={styles.note}>
-          {estimated ? 'Estimated net balance' : 'Net balance'} · {currency}
-        </Text>
-        <Text style={[styles.balance, exact.net.startsWith('-') ? styles.red : styles.green]}>
-          {money(exact.net)}
-        </Text>
-        <View style={styles.pair}>
-          <View style={styles.column}>
-            <Text style={styles.note}>Income</Text>
-            <Text style={[styles.amount, styles.green]}>{money(exact.totalIn)}</Text>
-          </View>
-          <View style={styles.column}>
-            <Text style={styles.note}>Expenses</Text>
-            <Text style={[styles.amount, styles.red]}>{money(exact.totalOut)}</Text>
-          </View>
-        </View>
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.heading} accessibilityRole="header">
-          {estimated ? 'Estimated activity' : 'Activity'}
-        </Text>
-        {[
-          ['Transactions', stats.count.toLocaleString(locale)],
-          ['Savings rate', savings],
-          ['Largest income', money(exact.maxIncome)],
-          ['Largest expense', money(exact.maxExpense)],
-          ['Daily spending', money(exact.avgPerDay)],
-        ].map(([label, value]) => (
-          <View key={label} style={styles.metric} accessible>
-            <Text style={styles.note}>{label}</Text>
-            <Text style={styles.amount}>{value}</Text>
-          </View>
-        ))}
-      </View>
-      <View style={styles.card}>
-        <Text style={styles.heading} accessibilityRole="header">
-          {estimated ? 'Estimated spending' : 'Spending trend'} · {currency}
-        </Text>
-        {stats.pieData.length ? (
-          <DailyTrendChart data={stats.dailyTrend} locale={locale} currency={currency} />
-        ) : (
-          <Text style={styles.note}>No expenses for this period.</Text>
-        )}
-      </View>
-      <Breakdown stats={stats} categories={categories} locale={locale} />
-    </>
-  );
-}
+const hexToRgb = (hex: string) => {
+  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  return result
+    ? `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}`
+    : '0, 0, 0';
+};
 
-function Analytics({ ledger, owner, preferences, categories }: ReportProps) {
-  const { currency: preferred, reportingCurrency, locale } = preferences;
-  const period = useReportPeriod(ledger, locale, '7 days');
-  const { start, end, entries, currencies } = period;
-  const [chosen, setChosen] = useState<string>();
-  const currency =
-    chosen && currencies.includes(chosen)
-      ? chosen
-      : currencies.includes(preferred)
-        ? preferred
-        : currencies[0];
-  const fx = useReportConversion(currencies, reportingCurrency, locale);
-  const [retry, setRetry] = useState(0);
-  const request = useMemo(() => {
-    if (!entries.length || fx.pending) return null;
-    return {
-      owner,
-      start,
-      end,
-      entries,
-      locale,
-      currency: fx.conversion ? undefined : currency,
-      conversion: fx.conversion,
-    };
-  }, [owner, start, end, entries, locale, fx.pending, fx.conversion, currency, retry]);
-  // Match results to their whole request so a filter change never shows an
-  // earlier balance under a new period, currency or conversion label.
-  const [result, setResult] = useState<{ request: typeof request; stats?: StatResult }>();
+const FILTERS = ['7D', '30D', 'Month', 'Year'];
+
+// Modern Palette
+const CHART_COLORS = [
+  '#F87171', // Red
+  '#60A5FA', // Blue
+  '#FBBF24', // Amber
+  '#34D399', // Emerald
+  '#818CF8', // Indigo
+  '#A78BFA', // Violet
+];
+
+const chartConfig = {
+  backgroundColor: 'transparent',
+  backgroundGradientFrom: '#ffffff',
+  backgroundGradientTo: '#ffffff',
+  decimalPlaces: 0,
+  color: (opacity = 1) => `rgba(${hexToRgb(colors.primary)}, ${opacity})`,
+  labelColor: (opacity = 1) => `rgba(${hexToRgb(colors.subtleText)}, ${opacity})`,
+  barPercentage: 0.7,
+  fillShadowGradient: colors.primary,
+  fillShadowGradientOpacity: 1,
+};
+
+const StatsScreen = () => {
+  const { width } = useWindowDimensions();
+  const { user, loading: authLoading } = useAuth();
+  const { entries = [], isLoading, refetch } = useEntries(user?.id);
+
+  // Animation Refs
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(30)).current;
+
+  const [filter, setFilter] = useState('30D');
+
+  // Load Data & Animate
   useEffect(() => {
-    if (!request) {
-      setResult(undefined);
-      return;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function load(query: NonNullable<typeof request>) {
+    const unsub = subscribeEntries(() => {
       try {
-        await waitForIdle();
-        if (signal.aborted) return;
-        const stats = await aggregateWithPreferSummary(query.owner, query.start, query.end, {
-          entries: query.entries,
-          currency: query.currency,
-          conversion: query.conversion,
-          locale: query.locale,
-          signal,
-        });
-        if (!signal.aborted) setResult({ request: query, stats });
-      } catch {
-        if (!signal.aborted) setResult({ request: query });
+        refetch();
+      } catch (e) {}
+    });
+    Animated.parallel([
+      Animated.timing(fadeAnim, { toValue: 1, duration: 600, useNativeDriver: true }),
+      Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, damping: 15 }),
+    ]).start();
+    return () => unsub();
+  }, [refetch]);
+
+  // --- RESPONSIVE CALCS ---
+  const isTablet = width > 700;
+  const containerWidth = isTablet ? 700 : width - spacing(4);
+  const donutSize = 220;
+  const innerSize = 130;
+
+  // --- DATA PROCESSING ---
+  const filteredEntries = useMemo(() => {
+    const startDate = getStartDateForFilter(filter);
+    return entries.filter((e: any) => {
+      const d = dayjs(e.date || e.created_at);
+      return !d.isBefore(startDate);
+    });
+  }, [entries, filter]);
+
+  // 1. Totals
+  const stats = useMemo(() => {
+    return filteredEntries.reduce(
+      (acc, entry) => {
+        const amount = Number(entry.amount) || 0;
+        if (entry.type === 'in') acc.totalIn += amount;
+        else acc.totalOut += amount;
+        return acc;
+      },
+      { totalIn: 0, totalOut: 0, net: 0 }
+    );
+  }, [filteredEntries]);
+  stats.net = stats.totalIn - stats.totalOut;
+
+  // 2. Advanced Metrics
+  const savingsRate = stats.totalIn > 0 ? Math.max(0, (stats.net / stats.totalIn) * 100) : 0;
+
+  const maxExpense = useMemo(() => {
+    const expenses = filteredEntries.filter((e) => e.type === 'out').map((e) => Number(e.amount));
+    return expenses.length ? Math.max(...expenses) : 0;
+  }, [filteredEntries]);
+
+  const maxIncome = useMemo(() => {
+    const incomes = filteredEntries.filter((e) => e.type === 'in').map((e) => Number(e.amount));
+    return incomes.length ? Math.max(...incomes) : 0;
+  }, [filteredEntries]);
+
+  // 3. Donut Data
+  const pieData = useMemo(() => {
+    const expenseCategories = filteredEntries
+      .filter((e) => e.type === 'out')
+      .reduce(
+        (acc, e) => {
+          const cat = ensureCategory(e.category);
+          acc[cat] = (acc[cat] || 0) + Number(e.amount);
+          return acc;
+        },
+        {} as { [key: string]: number }
+      );
+
+    return Object.entries(expenseCategories)
+      .map(([name, population], index) => ({
+        name,
+        population,
+        color: CHART_COLORS[index % CHART_COLORS.length],
+        legendFontColor: colors.text,
+        legendFontSize: 12,
+      }))
+      .sort((a, b) => b.population - a.population);
+  }, [filteredEntries]);
+
+  const topCategoryName = pieData.length > 0 ? pieData[0].name : 'None';
+
+  // 4. Scrollable Bar Chart Data
+  const seriesData = useMemo(() => {
+    const labels: string[] = [];
+    const values: number[] = [];
+    const indexByKey = new Map<string, number>();
+    const now = dayjs();
+
+    if (filter === 'Year') {
+      for (let i = 0; i < 12; i++) {
+        const monthLabel = now.month(i).format('MMM');
+        labels.push(monthLabel);
+        values.push(0);
+        indexByKey.set(monthLabel, i);
+      }
+    } else {
+      const startDate = getStartDateForFilter(filter, now);
+      const days = getDaysCountForFilter(filter, now);
+      const displayFormat = days > 15 ? 'DD' : 'ddd'; // Show Day number if dense
+
+      for (let i = 0; i < days; i++) {
+        const date = startDate.add(i, 'day');
+        const labelKey = date.format('YYYY-MM-DD');
+        labels.push(date.format(displayFormat));
+        values.push(0);
+        indexByKey.set(labelKey, i);
       }
     }
-    void load(request);
-    return () => controller.abort();
-  }, [request]);
+
+    filteredEntries.forEach((entry: any) => {
+      const rawDate = dayjs(entry.date || entry.created_at);
+      const amount = Number(entry.amount) || 0;
+      const key = filter === 'Year' ? rawDate.format('MMM') : rawDate.format('YYYY-MM-DD');
+      const targetIndex = indexByKey.get(key);
+      if (targetIndex !== undefined) {
+        // Show Net Flow (Income - Expense) or just Income/Expense based on preference
+        // Here we show Expense as positive bars for visualization
+        if (entry.type === 'out') values[targetIndex] += amount;
+      }
+    });
+
+    return {
+      labels,
+      datasets: [{ data: values }],
+    };
+  }, [filteredEntries, filter]);
+
+  // --- DYNAMIC CHART WIDTH CALCULATION ---
+  const dynamicChartWidth = useMemo(() => {
+    const dataPoints = seriesData.labels.length;
+    const step = 45; // Width per bar
+    const calculated = dataPoints * step;
+    return Math.max(containerWidth - 32, calculated);
+  }, [seriesData.labels.length, containerWidth]);
+
+  const handleFilterPress = (nextFilter: string) => {
+    if (nextFilter === filter) return;
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setFilter(nextFilter);
+  };
+
+  if (isLoading || authLoading) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
 
   return (
-    <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-      <View style={styles.card}>
-        {period.controls}
-        {!fx.enabled && currencies.length > 1 && (
-          <ReportChoices
-            label="Original currency"
-            options={currencies}
-            selected={currency}
-            onSelect={setChosen}
-          />
-        )}
-        {fx.controls}
-      </View>
-      {!entries.length ? (
-        <View style={styles.card}>
-          <Text style={styles.heading}>No matching transactions</Text>
-          <Text style={styles.note}>Choose another period or category to see activity.</Text>
-        </View>
-      ) : !request ? null : result?.request !== request ? (
-        <ActivityIndicator color={colors.primary} accessibilityLabel="Calculating totals" />
-      ) : !result.stats ? (
-        <View style={styles.card}>
-          <Text style={styles.heading} accessibilityRole="alert">
-            Unable to calculate this report
-          </Text>
-          <Text style={styles.note}>Check the selected dates, amounts and currencies.</Text>
-          <Pressable
-            accessibilityRole="button"
-            style={styles.retry}
-            onPress={() => setRetry((value) => value + 1)}
-          >
-            <Text style={styles.link}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <Summary
-          stats={result.stats}
-          locale={locale}
-          categories={categories}
-          estimated={fx.enabled}
-        />
-      )}
-    </ScrollView>
-  );
-}
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
 
-export default function StatsScreen() {
-  return <ReportFrame title="Analytics" screen={Analytics} />;
-}
+      {/* HEADER WRAPPER */}
+      <View
+        style={{
+          width: '100%',
+          maxWidth: 700,
+          alignSelf: 'center',
+          paddingHorizontal: isTablet ? 0 : spacing(2),
+        }}
+      >
+        <ScreenHeader
+          title="Analytics"
+          subtitle="Financial health overview"
+          showScrollHint={false}
+          useSafeAreaPadding={false}
+        />
+      </View>
+
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[styles.scrollContent, { alignItems: 'center' }]}
+        showsVerticalScrollIndicator={false}
+      >
+        <Animated.View
+          style={{
+            opacity: fadeAnim,
+            transform: [{ translateY: slideAnim }],
+            width: containerWidth,
+          }}
+        >
+          {/* FILTER TABS */}
+          <View style={styles.filterContainer}>
+            {FILTERS.map((f) => {
+              const isActive = filter === f;
+              return (
+                <Pressable
+                  key={f}
+                  style={[styles.filterPill, isActive && styles.filterPillActive]}
+                  onPress={() => handleFilterPress(f)}
+                >
+                  <Text style={[styles.filterText, isActive && styles.filterTextActive]}>{f}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {/* NET BALANCE HERO */}
+          <View style={[styles.card, styles.heroCard]}>
+            <View style={styles.heroHeader}>
+              <Text style={styles.cardTitle}>Net Balance</Text>
+              <View
+                style={[
+                  styles.trendBadge,
+                  { backgroundColor: stats.net >= 0 ? '#dcfce7' : '#fee2e2' },
+                ]}
+              >
+                <MaterialIcon
+                  name={stats.net >= 0 ? 'trending-up' : 'trending-down'}
+                  size={16}
+                  color={stats.net >= 0 ? colors.accentGreen : colors.accentRed}
+                />
+                <Text
+                  style={[
+                    styles.trendText,
+                    { color: stats.net >= 0 ? colors.accentGreen : colors.accentRed },
+                  ]}
+                >
+                  {stats.net >= 0 ? 'Surplus' : 'Deficit'}
+                </Text>
+              </View>
+            </View>
+
+            <Text
+              style={[
+                styles.heroValue,
+                { color: stats.net >= 0 ? colors.accentGreen : colors.accentRed },
+              ]}
+            >
+              {stats.net >= 0 ? '+' : ''}₹{Math.abs(stats.net).toLocaleString()}
+            </Text>
+
+            <View style={styles.divider} />
+
+            <View style={styles.heroRow}>
+              <View style={styles.heroCol}>
+                <Text style={styles.heroLabel}>Total Income</Text>
+                <Text style={styles.incomeValue}>₹{stats.totalIn.toLocaleString()}</Text>
+              </View>
+              <View style={[styles.heroCol, { alignItems: 'flex-end' }]}>
+                <Text style={styles.heroLabel}>Total Expense</Text>
+                <Text style={styles.expenseValue}>₹{stats.totalOut.toLocaleString()}</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* QUICK STATS GRID */}
+          <View style={styles.gridContainer}>
+            <View style={[styles.card, styles.gridItem]}>
+              <MaterialIcon name="savings" size={24} color={colors.primary} />
+              <Text style={styles.gridValue}>{savingsRate.toFixed(0)}%</Text>
+              <Text style={styles.gridLabel}>Savings Rate</Text>
+            </View>
+            <View style={[styles.card, styles.gridItem]}>
+              <MaterialIcon name="arrow-upward" size={24} color={colors.accentGreen} />
+              <Text style={styles.gridValue}>₹{maxIncome.toLocaleString()}</Text>
+              <Text style={styles.gridLabel}>Max Income</Text>
+            </View>
+            <View style={[styles.card, styles.gridItem]}>
+              <MaterialIcon name="arrow-downward" size={24} color={colors.accentRed} />
+              <Text style={styles.gridValue}>₹{maxExpense.toLocaleString()}</Text>
+              <Text style={styles.gridLabel}>Max Expense</Text>
+            </View>
+          </View>
+
+          {/* SCROLLABLE BAR CHART (Cash Flow) */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Daily Expense Trend</Text>
+              {/* Show Hint if content overflows */}
+              {dynamicChartWidth > containerWidth && (
+                <View style={styles.scrollHintContainer}>
+                  <Text style={styles.scrollHint}>Swipe</Text>
+                  <MaterialIcon name="arrow-forward" size={14} color={colors.primary} />
+                </View>
+              )}
+            </View>
+
+            {seriesData.datasets[0].data.some((d) => d > 0) ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingRight: 20 }}
+              >
+                <BarChart
+                  data={seriesData}
+                  width={dynamicChartWidth}
+                  height={220}
+                  chartConfig={{
+                    ...chartConfig,
+                    fillShadowGradient: colors.accentRed, // Red bars for expense
+                    fillShadowGradientOpacity: 1,
+                  }}
+                  style={styles.chart}
+                  yAxisLabel="₹"
+                  yAxisSuffix=""
+                  fromZero
+                  showValuesOnTopOfBars={filter === '7D'} // Only show values on sparse charts
+                />
+              </ScrollView>
+            ) : (
+              <View style={styles.emptyChart}>
+                <Text style={styles.emptyText}>No spending data available</Text>
+              </View>
+            )}
+          </View>
+
+          {/* DONUT CHART */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Text style={styles.cardTitle}>Spending Breakdown</Text>
+            </View>
+
+            {pieData.length > 0 ? (
+              <View style={styles.donutContainer}>
+                <View
+                  style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <PieChart
+                    data={pieData}
+                    width={donutSize}
+                    height={donutSize}
+                    chartConfig={chartConfig}
+                    accessor="population"
+                    backgroundColor="transparent"
+                    paddingLeft={`${donutSize / 4}`}
+                    absolute={false}
+                    hasLegend={false}
+                    center={[0, 0]}
+                  />
+                  {/* DONUT HOLE */}
+                  <View
+                    style={[
+                      styles.donutHole,
+                      {
+                        width: innerSize,
+                        height: innerSize,
+                        borderRadius: innerSize / 2,
+                        left: (donutSize - innerSize) / 2,
+                        top: (donutSize - innerSize) / 2,
+                      },
+                    ]}
+                  >
+                    <Text style={styles.holeAmount}>₹{stats.totalOut.toLocaleString()}</Text>
+                    <Text style={styles.holeLabel} numberOfLines={1}>
+                      {topCategoryName}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* Custom Legend */}
+                <View style={styles.legendContainer}>
+                  {pieData.slice(0, 6).map((item, index) => (
+                    <View key={index} style={styles.legendItem}>
+                      <View style={[styles.legendDot, { backgroundColor: item.color }]} />
+                      <Text style={styles.legendText} numberOfLines={1}>
+                        {item.name}
+                      </Text>
+                      <Text style={styles.legendValue}>
+                        {Math.round((item.population / stats.totalOut) * 100)}%
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : (
+              <View style={styles.emptyChart}>
+                <Text style={styles.emptyText}>No expenses recorded</Text>
+              </View>
+            )}
+          </View>
+        </Animated.View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+};
+
+export default StatsScreen;
 
 const styles = StyleSheet.create({
-  content: {
-    width: '100%',
-    maxWidth: 680,
-    alignSelf: 'center',
-    padding: 16,
-    paddingBottom: 48,
-    gap: 16,
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.background,
   },
-  card: {
+  container: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 40,
+    paddingTop: 10,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  /* FILTERS */
+  filterContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     backgroundColor: colors.card,
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 20,
     borderWidth: 1,
     borderColor: colors.border,
+  },
+  filterPill: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderRadius: 10,
+  },
+  filterPillActive: {
+    backgroundColor: colors.primary,
+    elevation: 2,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+  },
+  filterText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  filterTextActive: {
+    color: 'white',
+  },
+
+  /* CARDS */
+  card: {
+    backgroundColor: colors.card,
     borderRadius: 20,
     padding: 16,
-    gap: 8,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  heading: { fontSize: 18, fontWeight: '800', color: colors.text, marginBottom: 4 },
-  note: { color: colors.subtleText, fontSize: 14, lineHeight: 20, flexShrink: 1 },
-  balance: { fontSize: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  pair: {
+  heroCard: {
+    backgroundColor: '#fff',
+    borderColor: '#e5e5e5',
+  },
+  cardHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    borderTopWidth: 1,
-    borderTopColor: colors.divider,
-    paddingTop: 14,
-    marginTop: 6,
-  },
-  column: { flexGrow: 1, flexBasis: 140, gap: 4 },
-  amount: {
-    fontSize: 16,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    color: colors.text,
-    flexShrink: 1,
-  },
-  red: { color: '#B91C1C' },
-  green: { color: '#047857' },
-  metric: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 5,
+    marginBottom: 16,
   },
-  category: { borderBottomWidth: 1, borderBottomColor: colors.divider, paddingVertical: 8, gap: 4 },
-  categoryLabel: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  categoryName: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.strongMuted },
-  dot: { width: 12, height: 12, borderRadius: 6 },
-  ring: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
-  center: { position: 'absolute' },
-  code: { fontWeight: '800', fontSize: 18, color: colors.strongMuted },
-  retry: { minHeight: 44, justifyContent: 'center' },
-  link: { fontWeight: '700', color: colors.primary },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  scrollHintContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  scrollHint: {
+    fontSize: 11,
+    color: colors.primary,
+    fontWeight: '600',
+  },
+
+  /* HERO STATS */
+  heroHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  heroValue: {
+    fontSize: 32,
+    fontWeight: '800',
+    marginBottom: 16,
+  },
+  trendBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    gap: 4,
+  },
+  trendText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  divider: {
+    height: 1,
+    backgroundColor: colors.border,
+    marginBottom: 16,
+  },
+  heroRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  heroCol: {
+    flex: 1,
+  },
+  heroLabel: {
+    fontSize: 12,
+    color: colors.muted,
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  incomeValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.accentGreen,
+  },
+  expenseValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.accentRed,
+  },
+
+  /* GRID */
+  gridContainer: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 20,
+  },
+  gridItem: {
+    flex: 1,
+    marginBottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+  },
+  gridValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text,
+    marginTop: 6,
+  },
+  gridLabel: {
+    fontSize: 11,
+    color: colors.muted,
+  },
+
+  /* CHART */
+  chart: {
+    borderRadius: 16,
+    paddingRight: 0,
+    marginVertical: 8,
+  },
+
+  /* DONUT CHART */
+  donutContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  donutHole: {
+    position: 'absolute',
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  holeAmount: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: colors.accentRed,
+  },
+  holeLabel: {
+    fontSize: 12,
+    color: colors.muted,
+    marginTop: 2,
+    maxWidth: 100,
+  },
+  legendContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 20,
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  legendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  legendText: {
+    fontSize: 11,
+    color: colors.text,
+    marginRight: 4,
+    fontWeight: '500',
+  },
+  legendValue: {
+    fontSize: 11,
+    color: colors.muted,
+    fontWeight: '700',
+  },
+  emptyChart: {
+    height: 150,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  emptyText: {
+    color: colors.muted,
+    fontStyle: 'italic',
+  },
 });

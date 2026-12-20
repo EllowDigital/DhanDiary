@@ -5,52 +5,29 @@ on:
     branches:
       - master
 
-permissions:
-  contents: read
-
 jobs:
   build-apk:
-    name: Production Android APK
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.deleted
     runs-on: ubuntu-latest
-    timeout-minutes: 60
 
     steps:
-      - name: Checkout master commit
+      - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
 
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify release version
-        run: npm run check:version
-
-      - name: Verify APK-only build profile
-        run: |
-          node -e "const p = require('./eas.json').build.production; if (!p || p.android?.buildType !== 'apk' || p.android?.gradleCommand || p.gradleCommand || p.extends) { console.error('Production must explicitly build an Android APK without a custom Gradle command or inherited profile.'); process.exit(1); }"
+          node-version: '20.x'
 
       - name: Install EAS CLI
         run: npm install -g eas-cli
 
-      - name: Build Android APK on Expo EAS
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build APK (expo.dev will build it)
         env:
           EXPO_TOKEN: ${{ secrets.EAS_TOKEN }}
-        run: |
-          if [ -z "$EXPO_TOKEN" ]; then
-            echo "::error::Missing GitHub Actions secret EAS_TOKEN"
-            exit 1
-          fi
-
-          eas build --platform android --profile production --non-interactive
+        run: eas build -p android --profile production --non-interactive
 
       - name: Done message
-        run: echo "APK build completed successfully. Visit https://expo.dev/accounts/ellowdigital/projects/dhandiary/builds to download it."
+        run: echo "Build started successfully! Visit https://expo.dev/accounts/devsarwan/projects/DhanDiary/builds to download the APK."

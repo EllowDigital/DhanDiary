@@ -1,105 +1,71 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
+  Alert,
   TouchableOpacity,
   ScrollView,
   Animated,
   Easing,
   useWindowDimensions,
   StatusBar,
-  Linking,
   ActivityIndicator,
-  Platform,
 } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import { useAuth as useClerkAuth } from '@clerk/expo';
 
-// Optional Haptics: prefer runtime require so builds without expo-haptics still work.
-let Haptics: any = {
-  impactAsync: async () => {},
-  notificationAsync: async () => {},
-  ImpactFeedbackStyle: { Medium: 'medium' },
-  NotificationFeedbackType: { Warning: 'warning' },
-};
-try {
-  const _h = require('expo-haptics');
-  if (_h) Haptics = _h;
-} catch (e) {
-  // expo-haptics not installed — keep no-op fallback
-}
-
-// Logic
-import { performHardSignOut } from '../services/signOutFlow';
-import { syncBothWays, getLastSuccessfulSyncAt } from '../services/syncManager';
-import NetInfo from '@react-native-community/netinfo';
+// --- LOGIC IMPORTS ---
+import { logout } from '../services/auth';
+import { useAuth } from '../hooks/useAuth';
+import { syncBothWays, getLastSyncTime, getLastSyncCount } from '../services/syncManager';
+import { wipeLocalDatabase } from '../db/localDb';
 import { useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../context/ToastContext';
 import { colors, spacing } from '../utils/design';
 import ScreenHeader from '../components/ScreenHeader';
-import FinancePreferencesPanel from '../components/FinancePreferencesPanel';
-import { getNeonHealth } from '../api/neonClient';
 import appConfig from '../../app.json';
-import { tryShowNativeConfirm } from '../utils/nativeConfirm';
+const pkg = require('../../package.json');
 
-// Safe Package Import for Version
-let pkg: { version?: string } = {};
-try {
-  pkg = require('../../package.json');
-} catch (e) {
-  pkg = { version: '1.0.0' };
-}
-
-// --- SUB-COMPONENT: SETTINGS ROW ---
-const SettingsRow = ({
-  icon,
-  label,
-  onPress,
-  lastItem,
-  danger,
-}: {
-  icon: keyof typeof MaterialIcon.glyphMap;
-  label: string;
-  onPress: () => void;
-  lastItem?: boolean;
-  danger?: boolean;
-}) => (
-  <TouchableOpacity
-    style={[styles.row, lastItem && { borderBottomWidth: 0 }]}
-    onPress={onPress}
-    activeOpacity={0.6}
-  >
-    <View style={[styles.rowIcon, danger && styles.rowIconDanger]}>
-      <MaterialIcon name={icon} size={20} color={danger ? colors.accentRed : colors.text} />
-    </View>
-    <Text style={[styles.rowLabel, danger && { color: colors.accentRed }]}>{label}</Text>
-    <MaterialIcon name="chevron-right" size={22} color={colors.border || '#E2E8F0'} />
-  </TouchableOpacity>
-);
+// Helper: Format Date
+const formatSyncDate = (isoString: string | null) => {
+  if (!isoString) return 'Never synced';
+  const date = new Date(isoString);
+  const now = new Date();
+  const isToday = date.toDateString() === now.toDateString();
+  const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return isToday ? `Today at ${timeStr}` : `${date.toLocaleDateString()} at ${timeStr}`;
+};
 
 const SettingsScreen = () => {
   const navigation = useNavigation<any>();
   const query = useQueryClient();
-  const { showToast, showActionToast } = useToast();
-  const { signOut: clerkSignOut } = useClerkAuth();
-  const [isSigningOut, setIsSigningOut] = useState(false);
-  const [scrollOffset, setScrollOffset] = useState(0);
+  const { showToast } = useToast();
+  const { user } = useAuth();
 
-  // Layout
   const { width } = useWindowDimensions();
   const isTablet = width >= 768;
-  const contentWidth = Math.min(width - (isTablet ? spacing(8) : spacing(4)), 600);
+  const maxContentWidth = 700;
+  const horizontalPadding = isTablet ? spacing(4) : spacing(2.5);
 
-  // Animations
+  const containerStyle = useMemo<ViewStyle>(
+    () => ({
+      width: '100%' as const,
+      maxWidth: maxContentWidth,
+      alignSelf: 'center',
+      paddingHorizontal: horizontalPadding,
+    }),
+    [horizontalPadding]
+  );
+
+  // --- ANIMATION SETUP ---
+  // Entrance Stagger
   const animValues = useRef([...Array(6)].map(() => new Animated.Value(0))).current;
 
-  // Sync state
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncTime, setLastSyncTime] = useState('—');
-  const [isOnline, setIsOnline] = useState<boolean>(true);
+  // Sync Spin Animation
+  const spinValue = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     const animations = animValues.map((anim) =>
@@ -111,277 +77,205 @@ const SettingsScreen = () => {
       })
     );
     Animated.stagger(60, animations).start();
-  }, [animValues]);
-
-  // Monitor network connectivity and last successful sync time
-  useEffect(() => {
-    let mounted = true;
-    // initial network state
-    NetInfo.fetch().then((s) => {
-      if (!mounted) return;
-      setIsOnline(!!s.isConnected);
-    });
-
-    const unsub = NetInfo.addEventListener((s) => setIsOnline(!!s.isConnected));
-
-    // Load last successful sync from memory if available
-    try {
-      const last = getLastSuccessfulSyncAt();
-      if (last) {
-        const d = new Date(last);
-        setLastSyncTime(`${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`);
-      }
-    } catch (e) {}
-
-    return () => {
-      mounted = false;
-      try {
-        unsub();
-      } catch (e) {}
-    };
   }, []);
 
-  const getAnimStyle = (index: number) => ({
-    opacity: animValues[index],
-    transform: [
-      {
-        translateY: animValues[index].interpolate({
-          inputRange: [0, 1],
-          outputRange: [20, 0],
-        }),
-      },
-    ],
+  const getAnimStyle = (index: number) => {
+    const anim = animValues[index] || new Animated.Value(1); // Fallback to prevent crash
+    return {
+      opacity: anim,
+      transform: [
+        {
+          translateY: anim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [20, 0],
+          }),
+        },
+      ],
+    };
+  };
+
+  // --- STATE ---
+  const [syncing, setSyncing] = useState(false);
+  const [lastSynced, setLastSynced] = useState<string | null>(null);
+  const [lastSyncedCount, setLastSyncedCount] = useState<number | null>(0);
+
+  useEffect(() => {
+    (async () => {
+      setLastSynced(await getLastSyncTime());
+      setLastSyncedCount(await getLastSyncCount());
+    })();
+  }, []);
+
+  // Sync Animation Logic
+  useEffect(() => {
+    if (syncing) {
+      Animated.loop(
+        Animated.timing(spinValue, {
+          toValue: 1,
+          duration: 1000,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        })
+      ).start();
+    } else {
+      spinValue.stopAnimation();
+      spinValue.setValue(0);
+    }
+  }, [syncing]);
+
+  const spin = spinValue.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
   });
 
-  // Handlers
-  const handleManualSync = async () => {
-    if (isSyncing) return;
-    if (!isOnline) {
-      showToast('No network connection. Connect to the internet and try again.', 'error');
-      return;
-    }
-
-    try {
-      const h = getNeonHealth();
-      if (!h.isConfigured) {
-        showToast('Cloud sync is disabled in this build.', 'error');
-        return;
-      }
-    } catch (e) {}
-
-    // Haptic feedback
-    if (Platform.OS !== 'web') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    }
-
-    setIsSyncing(true);
-    try {
-      const res: any = await syncBothWays({ force: true, source: 'manual' });
-      if (res && res.ok) {
-        const now = new Date();
-        setLastSyncTime(`${now.getHours()}:${now.getMinutes().toString().padStart(2, '0')}`);
-        const pushed = res.counts?.pushed || 0;
-        const pulled = res.counts?.pulled || 0;
-        const upToDate = Boolean(res.upToDate) || (pushed === 0 && pulled === 0);
-        if (upToDate) {
-          showToast("You're up to date.");
-        } else {
-          showToast('Sync complete.');
-        }
-      } else {
-        if (res && res.reason === 'not_configured') {
-          showToast('Cloud sync is disabled in this build.', 'error');
-          return;
-        }
-        if (res && res.reason === 'no_session') {
-          showToast('Sign in to enable cloud sync.', 'error');
-          return;
-        }
-        if (res && res.reason === 'service_unavailable') {
-          showToast('Service unavailable. Changes saved locally.', 'error');
-          return;
-        }
-        // Treat throttled/already-running as a non-error for manual sync: user is effectively up to date.
-        if (res && (res.reason === 'throttled' || res.reason === 'already_running')) {
-          showToast("You're up to date.");
-          return;
-        }
-
-        const state = await NetInfo.fetch();
-        if (!state.isConnected) {
-          showToast('No network connection. Connect to the internet and try again.', 'error');
-        } else {
-          showToast('Sync did not complete. Please try again.', 'error');
-        }
-      }
-    } catch (e) {
-      showToast('Sync failed. Please try again.', 'error');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    if (isSigningOut) return;
-    const doSignOut = async () => {
-      if (isSigningOut) return;
-      setIsSigningOut(true);
-      showToast('Signing out...', 'info'); // Initial feedback
-
-      try {
-        await performHardSignOut({
-          clerkSignOut: async () => {
-            await clerkSignOut();
-          },
-          onProgress: (msg) => {
-            // Optional: Update a local state if you want a custom modal,
-            // but here we can just update the toast or use the console/status.
-            // Given the limitations of the current Toast context (simple strings),
-            // we will stick to a loading overlay in future or just let it spin.
-            // Ideally we would set a state here to show in a custom UI.
-            // For now, let's keep it simple and just let the spinner run,
-            // maybe update a status text if we added one.
-            // actually, let's update the toast message if possible or valid.
-          },
-          navigateToAuth: () => {
-            try {
-              const { resetRoot } = require('../utils/rootNavigation');
-              resetRoot({ index: 0, routes: [{ name: 'Auth' }] });
-            } catch (e) {
-              navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
-            }
-          },
-        });
-
-        try {
+  // --- HANDLERS ---
+  const handleLogout = () => {
+    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign Out',
+        style: 'destructive',
+        onPress: async () => {
+          await logout();
           query.clear();
-        } catch (e) {}
+          showToast('Signed out');
+          navigation.getParent()?.replace('Auth');
+        },
+      },
+    ]);
+  };
 
-        showToast('Signed out successfully');
-      } catch (e) {
-        console.warn('[Settings] logout failed', e);
-        showToast('Sign out failed. Please try again.', 'error');
-      } finally {
-        setIsSigningOut(false);
-      }
-    };
-
-    const usedNative = await tryShowNativeConfirm({
-      title: 'Sign Out',
-      message: 'Your transactions stay on this device and will be available when you sign back in.',
-      confirmText: 'Sign Out',
-      destructive: true,
-      onConfirm: doSignOut,
-    });
-
-    if (!usedNative) {
-      showActionToast('Sign out now?', 'Sign Out', doSignOut, 'info', 7000);
+  const handleSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const stats = await syncBothWays();
+      const now = new Date().toISOString();
+      setLastSynced(now);
+      setLastSyncedCount(stats?.total ?? 0);
+      showToast(`Synced ${stats?.total ?? 0} items`);
+    } catch (e: any) {
+      showToast('Sync failed');
+      Alert.alert('Sync Error', e?.message || String(e));
+    } finally {
+      setSyncing(false);
     }
   };
 
-  const handleContactSupport = () => {
-    Linking.openURL('mailto:ellowdigitalindia@gmail.com?subject=App Support');
+  const handleClearData = () => {
+    Alert.alert(
+      'Reset App?',
+      '⚠️ This will DELETE all local data, cache, and sign you out. This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Yes, Delete Everything',
+          style: 'destructive',
+          onPress: async () => {
+            await wipeLocalDatabase();
+            query.clear();
+            showToast('App reset complete');
+            navigation.getParent()?.replace('Auth');
+          },
+        },
+      ]
+    );
   };
+
+  const userInitial = user?.name?.trim().charAt(0).toUpperCase() || 'U';
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" />
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
-        <View style={{ width: contentWidth, alignSelf: 'center' }}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <SafeAreaView style={styles.safeArea}>
+        <View style={containerStyle}>
           <ScreenHeader
             title="Settings"
             subtitle="Preferences & Security"
-            showScrollHint
-            scrollOffset={scrollOffset}
+            showScrollHint={false}
             useSafeAreaPadding={false}
           />
         </View>
 
         <ScrollView
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 100, paddingTop: 10 }}
-          onScroll={(e) => setScrollOffset(e.nativeEvent.contentOffset.y)}
-          scrollEventThrottle={16}
+          contentContainerStyle={{ paddingBottom: 100 }}
         >
-          <View style={{ width: contentWidth, alignSelf: 'center' }}>
-            <FinancePreferencesPanel />
+          <View style={containerStyle}>
+            {/* 1. PROFILE CARD */}
+            <Animated.View style={getAnimStyle(0)}>
+              <View style={styles.profileCard}>
+                <View style={styles.profileRow}>
+                  <View style={styles.avatarContainer}>
+                    <Text style={styles.avatarText}>{userInitial}</Text>
+                  </View>
+                  <View style={styles.profileInfo}>
+                    <Text style={styles.profileName}>{user?.name || 'User'}</Text>
+                    <Text style={styles.profileEmail}>{user?.email || 'No email linked'}</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.editButton}
+                    onPress={() => navigation.navigate('Account')}
+                  >
+                    <MaterialIcon name="edit" size={20} color={colors.primary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Animated.View>
 
-            {/* 1. DATA & SYNC CARD */}
+            {/* 2. SYNC CARD */}
             <Animated.View style={getAnimStyle(1)}>
-              <Text style={styles.sectionLabel}>CLOUD & DATA</Text>
+              <Text style={styles.sectionLabel}>Data & Cloud</Text>
               <View style={styles.card}>
                 <View style={styles.syncHeader}>
-                  <View style={[styles.iconBox, { backgroundColor: '#E0F2FE' }]}>
-                    <MaterialIcon name="cloud-queue" size={24} color="#0284C7" />
+                  <View style={[styles.iconBox, { backgroundColor: colors.primarySoft }]}>
+                    <Animated.View style={{ transform: [{ rotate: spin }] }}>
+                      <MaterialIcon name="sync" size={24} color={colors.primary} />
+                    </Animated.View>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.cardTitle}>Sync Status</Text>
+                    <Text style={styles.cardTitle}>Cloud Sync</Text>
                     <Text style={styles.cardSub}>
-                      {!getNeonHealth().isConfigured
-                        ? 'Local only — cloud backup is not configured.'
-                        : isOnline
-                          ? 'Cloud sync available.'
-                          : 'Offline — changes are saved locally.'}
+                      {syncing ? 'Synchronizing records...' : 'Keep your records backed up'}
                     </Text>
                   </View>
                 </View>
 
                 <View style={styles.statGrid}>
                   <View style={styles.statItem}>
-                    <Text style={styles.statLabel}>STATUS</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View
-                        style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: 4,
-                          backgroundColor: !getNeonHealth().isConfigured
-                            ? '#64748B'
-                            : isOnline
-                              ? isSyncing
-                                ? '#F59E0B'
-                                : '#22C55E'
-                              : colors.accentRed || '#EF4444',
-                        }}
-                      />
-                      <Text style={styles.statValue}>
-                        {!getNeonHealth().isConfigured
-                          ? 'Local only'
-                          : isOnline
-                            ? isSyncing
-                              ? 'Syncing…'
-                              : 'Online'
-                            : 'Offline'}
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={[styles.statItem, styles.statBorderLeft]}>
                     <Text style={styles.statLabel}>LAST SYNC</Text>
-                    <Text style={styles.statValue}>{lastSyncTime}</Text>
+                    <Text style={styles.statValue}>{formatSyncDate(lastSynced)}</Text>
+                  </View>
+                  <View style={styles.statItem}>
+                    <Text style={styles.statLabel}>ITEMS</Text>
+                    <Text style={styles.statValue}>{lastSyncedCount} Records</Text>
                   </View>
                 </View>
 
                 <TouchableOpacity
-                  style={[styles.syncBtn, (!isOnline || isSyncing) && { opacity: 0.6 }]}
-                  onPress={handleManualSync}
-                  disabled={isSyncing || !isOnline || !getNeonHealth().isConfigured}
+                  style={[styles.syncButton, syncing && styles.syncButtonDisabled]}
+                  onPress={handleSync}
+                  disabled={syncing}
                   activeOpacity={0.8}
                 >
-                  {isSyncing ? (
-                    <ActivityIndicator size="small" color="#fff" />
+                  {syncing ? (
+                    <ActivityIndicator color="#fff" size="small" style={{ marginRight: 8 }} />
                   ) : (
-                    <>
-                      <MaterialIcon name="sync" size={18} color="#fff" style={{ marginRight: 8 }} />
-                      <Text style={styles.syncBtnText}>Sync Now</Text>
-                    </>
+                    <MaterialIcon
+                      name="cloud-upload"
+                      size={18}
+                      color="#fff"
+                      style={{ marginRight: 8 }}
+                    />
                   )}
+                  <Text style={styles.syncButtonText}>{syncing ? 'Syncing...' : 'Sync Now'}</Text>
                 </TouchableOpacity>
               </View>
             </Animated.View>
 
-            {/* 2. GENERAL SETTINGS */}
+            {/* 3. GENERAL SETTINGS (Notification Removed) */}
             <Animated.View style={getAnimStyle(2)}>
-              <Text style={styles.sectionLabel}>GENERAL</Text>
+              <Text style={styles.sectionLabel}>General</Text>
               <View style={styles.card}>
                 <SettingsRow
                   icon="person-outline"
@@ -394,33 +288,54 @@ const SettingsScreen = () => {
                   onPress={() => navigation.navigate('PrivacyPolicy')}
                 />
                 <SettingsRow
-                  icon="description"
+                  icon="gavel"
                   label="Terms of Use"
                   onPress={() => navigation.navigate('Terms')}
                 />
                 <SettingsRow
-                  icon="support-agent"
-                  label="Contact Support"
-                  onPress={handleContactSupport}
+                  icon="fact-check"
+                  label="End User License"
+                  onPress={() => navigation.navigate('Eula')}
                   lastItem
                 />
               </View>
             </Animated.View>
 
-            {/* 4. FOOTER */}
-            <Animated.View style={[getAnimStyle(4), { marginTop: 24, marginBottom: 40 }]}>
-              <TouchableOpacity
-                style={[styles.logoutBtn, isSigningOut && { opacity: 0.6 }]}
-                onPress={handleLogout}
-                activeOpacity={0.7}
-                disabled={isSigningOut}
-              >
+            {/* 4. DANGER ZONE */}
+            <Animated.View style={getAnimStyle(3)}>
+              <View style={styles.dangerHeaderRow}>
+                <MaterialIcon name="error-outline" size={18} color={colors.accentRed} />
+                <Text style={styles.dangerLabel}>Danger Zone</Text>
+              </View>
+
+              <View style={styles.dangerCard}>
+                <View style={styles.dangerContent}>
+                  <Text style={styles.dangerTitle}>Reset Application</Text>
+                  <Text style={styles.dangerDesc}>
+                    Clears all local databases, cached images, and session data. Use this if the app
+                    is behaving unexpectedly.
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.dangerBtn}
+                    onPress={handleClearData}
+                    activeOpacity={0.7}
+                  >
+                    <MaterialIcon name="delete-forever" size={20} color={colors.white} />
+                    <Text style={styles.dangerBtnText}>Clear Data & Reset</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Animated.View>
+
+            {/* 5. LOGOUT */}
+            <Animated.View style={[getAnimStyle(4), { marginTop: 24 }]}>
+              <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
                 <MaterialIcon name="logout" size={20} color={colors.accentRed} />
                 <Text style={styles.logoutText}>Sign Out</Text>
               </TouchableOpacity>
 
               <Text style={styles.versionText}>
-                Version {pkg.version} ({appConfig.expo.version || '100'})
+                v{pkg.version} ({appConfig.expo.version || '1.0.0'})
               </Text>
             </Animated.View>
           </View>
@@ -430,103 +345,207 @@ const SettingsScreen = () => {
   );
 };
 
+/* --- REUSABLE ROW COMPONENT --- */
+const SettingsRow = ({ icon, label, onPress, lastItem }: any) => (
+  <TouchableOpacity
+    style={[styles.row, lastItem && { borderBottomWidth: 0 }]}
+    onPress={onPress}
+    activeOpacity={0.7}
+  >
+    <View style={styles.rowIcon}>
+      <MaterialIcon name={icon} size={20} color={colors.text} />
+    </View>
+    <Text style={styles.rowLabel}>{label}</Text>
+    <MaterialIcon name="chevron-right" size={22} color={colors.border} />
+  </TouchableOpacity>
+);
+
+export default SettingsScreen;
+
 /* --- STYLES --- */
 const styles = StyleSheet.create({
-  mainContainer: { flex: 1, backgroundColor: colors.background || '#F8FAFC' },
-  safeArea: { flex: 1 },
-
+  mainContainer: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  safeArea: {
+    flex: 1,
+  },
   sectionLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    color: colors.muted || '#64748B',
-    marginBottom: 8,
+    color: colors.muted,
+    marginBottom: 10,
     marginTop: 24,
     marginLeft: 4,
-    letterSpacing: 1,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
 
-  /* CARDS */
+  /* CARDS GLOBAL */
   card: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
+    backgroundColor: colors.card,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
     padding: 16,
     // Soft Shadow
-    shadowColor: '#64748B',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.03,
     shadowRadius: 8,
     elevation: 2,
+  },
+
+  /* PROFILE */
+  profileCard: {
+    backgroundColor: colors.card,
+    borderRadius: 22,
+    padding: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: colors.border,
+    marginTop: 8,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  profileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  avatarContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    backgroundColor: colors.primarySoft || '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.05)',
+  },
+  avatarText: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  profileInfo: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  profileName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.text,
+    marginBottom: 2,
+  },
+  profileEmail: {
+    fontSize: 13,
+    color: colors.muted,
+  },
+  editButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceMuted || '#F5F5F5',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   /* SYNC */
-  syncHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  syncHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
   iconBox: {
     width: 44,
     height: 44,
-    borderRadius: 12,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 14,
+    marginRight: 12,
   },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: colors.text || '#1E293B' },
-  cardSub: { fontSize: 13, color: colors.muted || '#64748B', marginTop: 2 },
-
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  cardSub: {
+    fontSize: 13,
+    color: colors.muted,
+  },
   statGrid: {
     flexDirection: 'row',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.background,
     borderRadius: 12,
     padding: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
-  statItem: { flex: 1, alignItems: 'center', gap: 4 },
-  statBorderLeft: { borderLeftWidth: 1, borderLeftColor: '#E2E8F0' },
+  statItem: {
+    flex: 1,
+  },
   statLabel: {
-    fontSize: 10,
-    color: colors.muted || '#64748B',
-    fontWeight: '800',
-    letterSpacing: 0.5,
+    fontSize: 11,
+    color: colors.muted,
+    fontWeight: '700',
+    marginBottom: 4,
+    textTransform: 'uppercase',
   },
-  statValue: { fontSize: 14, fontWeight: '600', color: colors.text || '#1E293B' },
-
-  syncBtn: {
+  statValue: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  syncButton: {
+    backgroundColor: colors.primary,
+    borderRadius: 14,
+    paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0284C7', // Strong Blue
-    paddingVertical: 12,
-    borderRadius: 10,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  syncBtnText: {
+  syncButtonDisabled: {
+    opacity: 0.7,
+  },
+  syncButtonText: {
     color: '#fff',
-    fontWeight: '600',
-    fontSize: 14,
+    fontWeight: '700',
+    fontSize: 15,
   },
 
-  /* ROW ITEMS */
+  /* SETTINGS ROWS */
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: colors.surfaceMuted || '#F0F0F0',
   },
   rowIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#F8FAFC',
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceMuted || '#F5F5F5',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: 14,
   },
-  rowIconDanger: {
-    backgroundColor: '#FEF2F2',
+  rowLabel: {
+    flex: 1,
+    fontSize: 15,
+    color: colors.text,
+    fontWeight: '500',
   },
-  rowLabel: { flex: 1, fontSize: 15, color: colors.text || '#1E293B', fontWeight: '500' },
 
   /* DANGER ZONE */
   dangerHeaderRow: {
@@ -534,65 +553,77 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     marginTop: 24,
-    marginBottom: 8,
+    marginBottom: 10,
     marginLeft: 4,
   },
   dangerLabel: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    color: colors.accentRed || '#EF4444',
-    letterSpacing: 1,
+    color: colors.accentRed,
+    textTransform: 'uppercase',
   },
   dangerCard: {
-    backgroundColor: '#FEF2F2',
-    borderRadius: 16,
+    backgroundColor: '#FEF2F2', // Light red bg
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: '#FECACA', // Light red border
     padding: 16,
   },
-  dangerTitle: { fontSize: 15, fontWeight: '700', color: '#991B1B', marginBottom: 2 },
-  dangerDesc: { fontSize: 13, color: '#B91C1C', opacity: 0.8 },
+  dangerContent: {
+    flex: 1,
+  },
+  dangerTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.accentRed,
+    marginBottom: 6,
+  },
+  dangerDesc: {
+    fontSize: 13,
+    color: '#7F1D1D', // Darker red for text
+    opacity: 0.8,
+    marginBottom: 16,
+    lineHeight: 20,
+  },
   dangerBtn: {
     backgroundColor: '#fff',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    gap: 8,
     borderWidth: 1,
-    borderColor: '#FECACA',
-    shadowColor: '#EF4444',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    elevation: 1,
+    borderColor: '#FCA5A5',
   },
-  dangerBtnText: { color: colors.accentRed || '#EF4444', fontWeight: '700', fontSize: 13 },
+  dangerBtnText: {
+    color: colors.accentRed,
+    fontWeight: '700',
+    fontSize: 14,
+  },
 
   /* FOOTER */
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    backgroundColor: '#fff',
-    borderRadius: 14,
+    paddingVertical: 16,
+    backgroundColor: colors.card,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     gap: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 2,
-    elevation: 1,
   },
-  logoutText: { color: colors.accentRed || '#EF4444', fontWeight: '600', fontSize: 15 },
+  logoutText: {
+    color: colors.accentRed,
+    fontWeight: '600',
+    fontSize: 15,
+  },
   versionText: {
     textAlign: 'center',
-    color: colors.muted || '#94A3B8',
+    color: colors.muted,
     fontSize: 12,
-    marginTop: 16,
-    fontWeight: '500',
+    marginTop: 20,
+    opacity: 0.5,
   },
 });
-
-export default SettingsScreen;

@@ -7,8 +7,6 @@ import {
   Linking,
   TouchableOpacity,
   Alert,
-  useWindowDimensions,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@rneui/themed';
@@ -16,19 +14,11 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import ScreenHeader from '../components/ScreenHeader';
 import { colors, spacing } from '../utils/design';
 
-// --- CONFIG ---
 const LAST_UPDATED = 'December 12, 2025';
 const CONTACT_EMAIL_PRIMARY = 'ellowdigitalindia@gmail.com';
 const CONTACT_EMAIL_SECONDARY = 'sarwanyadav6174@gmail.com';
 
-type EulaSectionData = {
-  id: string;
-  icon: keyof typeof MaterialCommunityIcons.glyphMap;
-  title: string;
-  body: string;
-};
-
-const SECTIONS: EulaSectionData[] = [
+const sections = [
   {
     id: 'license',
     icon: 'file-certificate-outline',
@@ -79,14 +69,15 @@ const SECTIONS: EulaSectionData[] = [
   },
 ];
 
-// --- COMPONENTS ---
-
-const EulaCard = ({ item }: { item: EulaSectionData }) => (
+const EulaSection = ({ item }: { item: (typeof sections)[0] }) => (
   <View style={styles.card}>
     <View style={styles.cardHeader}>
-      <View style={styles.iconContainer}>
-        <MaterialCommunityIcons name={item.icon} size={22} color={colors.primary || '#2563EB'} />
-      </View>
+      <MaterialCommunityIcons
+        name={item.icon as any}
+        size={22}
+        color={colors.primary || '#007AFF'}
+        style={styles.icon}
+      />
       <Text style={styles.cardTitle}>{item.title}</Text>
     </View>
     <Text style={styles.cardBody}>{item.body}</Text>
@@ -94,118 +85,55 @@ const EulaCard = ({ item }: { item: EulaSectionData }) => (
 );
 
 const EulaScreen = () => {
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
-  const contentMaxWidth = 700;
-
-  // Calculate responsive padding
-  const horizontalPadding = isTablet ? (width - contentMaxWidth) / 2 : spacing(4);
-
-  const handleEmailPress = async (email: string) => {
-    const url = `mailto:${email}`;
-    try {
-      const supported = await Linking.canOpenURL(url);
-      if (supported) {
-        await Linking.openURL(url);
-      } else {
-        Alert.alert('No Email App', 'Could not find an email application to open this link.');
-      }
-    } catch (err) {
-      console.warn(err);
-    }
+  const handleEmailPress = async () => {
+    const url = `mailto:${CONTACT_EMAIL_PRIMARY}`;
+    const supported = await Linking.canOpenURL(url);
+    if (supported) await Linking.openURL(url);
+    else Alert.alert('Error', 'Could not open email client');
   };
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" />
-
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
-        {/* Header container constrained to max width */}
-        <View
-          style={{
-            width: '100%',
-            maxWidth: contentMaxWidth,
-            alignSelf: 'center',
-            paddingHorizontal: isTablet ? 0 : 16,
-          }}
-        >
-          <ScreenHeader
-            title="End User License"
-            subtitle="Terms of Service & EULA"
-            showScrollHint={false}
-            useSafeAreaPadding={false}
-          />
-        </View>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <SafeAreaView style={styles.safeArea}>
+        <ScreenHeader
+          title="End User License"
+          subtitle="Terms for installing & using DhanDiary"
+          showScrollHint={false}
+          useSafeAreaPadding={false}
+        />
 
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingHorizontal: isTablet ? 0 : 16,
-              width: '100%',
-              maxWidth: contentMaxWidth,
-              alignSelf: 'center',
-            },
-          ]}
+          contentContainerStyle={styles.contentContainer}
           showsVerticalScrollIndicator={false}
         >
           <Text style={styles.leadText}>
             By downloading or using <Text style={styles.bold}>DhanDiary</Text>, you agree to this
-            End User License Agreement. If you do not agree, you must uninstall the app immediately.
+            End User License Agreement. If you do not agree, you must uninstall the app.
           </Text>
 
-          {SECTIONS.map((section) => (
-            <EulaCard key={section.id} item={section} />
+          {sections.map((section) => (
+            <EulaSection key={section.id} item={section} />
           ))}
 
-          {/* Contact Section */}
           <View style={[styles.card, styles.contactCard]}>
             <View style={styles.cardHeader}>
-              <View style={[styles.iconContainer, styles.contactIconBg]}>
-                <MaterialCommunityIcons name="email-fast-outline" size={22} color="#0284C7" />
-              </View>
-              <Text style={styles.cardTitle}>Contact & Support</Text>
+              <MaterialCommunityIcons name="email-fast-outline" size={22} color={colors.text} />
+              <Text style={styles.cardTitle}>Contact</Text>
             </View>
-
             <Text style={styles.cardBody}>
               Questions about this license? Reach out and we will reply within a few business days.
             </Text>
 
-            <View style={styles.contactLinks}>
-              <TouchableOpacity
-                onPress={() => handleEmailPress(CONTACT_EMAIL_PRIMARY)}
-                activeOpacity={0.7}
-                style={styles.emailButton}
-              >
-                <MaterialCommunityIcons
-                  name="email-outline"
-                  size={18}
-                  color={colors.primary || '#2563EB'}
-                />
-                <Text style={styles.linkText}>{CONTACT_EMAIL_PRIMARY}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => handleEmailPress(CONTACT_EMAIL_SECONDARY)}
-                activeOpacity={0.7}
-                style={styles.emailButton}
-              >
-                <MaterialCommunityIcons
-                  name="account-outline"
-                  size={18}
-                  color={colors.muted || '#64748B'}
-                />
-                <Text style={styles.secondaryEmail}>{CONTACT_EMAIL_SECONDARY}</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity onPress={handleEmailPress}>
+              <Text style={styles.linkText}>{CONTACT_EMAIL_PRIMARY}</Text>
+            </TouchableOpacity>
+            <Text style={styles.secondaryEmail}>{CONTACT_EMAIL_SECONDARY}</Text>
           </View>
 
           <View style={styles.footer}>
             <Text style={styles.footerText}>Last updated: {LAST_UPDATED}</Text>
-            <Text style={styles.footerSubText}>
-              © {new Date().getFullYear()} EllowDigital. All rights reserved.
-            </Text>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -218,7 +146,7 @@ export default EulaScreen;
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.background || '#F8FAFC',
+    backgroundColor: colors.background,
   },
   safeArea: {
     flex: 1,
@@ -226,107 +154,74 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  scrollContent: {
-    paddingBottom: 60,
-    paddingTop: 10,
+  contentContainer: {
+    paddingHorizontal: spacing(2.5),
+    paddingTop: spacing(2),
+    paddingBottom: spacing(6),
+    gap: spacing(2),
   },
   leadText: {
     fontSize: 15,
-    lineHeight: 24,
-    color: colors.text || '#1E293B',
-    marginBottom: 24,
-    opacity: 0.9,
+    lineHeight: 22,
+    color: colors.subtleText || '#666',
   },
   bold: {
     fontWeight: '700',
-    color: colors.primary || '#2563EB',
+    color: colors.text,
   },
-
-  // Card Styles
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.card || '#fff',
     borderRadius: 16,
-    padding: 20,
-    marginBottom: 16,
+    padding: spacing(2),
     borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
-    // Shadow
+    borderColor: colors.border || '#e0e0e0',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
     elevation: 2,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
-    gap: 12,
+    marginBottom: spacing(1),
+    gap: spacing(1.5),
   },
-  iconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: colors.primarySoft || '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
+  icon: {
+    opacity: 0.9,
   },
   cardTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: colors.text || '#1E293B',
-    flex: 1,
+    color: colors.text,
   },
   cardBody: {
     fontSize: 14,
-    lineHeight: 22,
-    color: colors.muted || '#64748B',
+    lineHeight: 21,
+    color: colors.muted || '#555',
   },
-
-  // Contact Specifics
   contactCard: {
-    backgroundColor: '#F8FAFC', // Slightly darker bg for contact
-    borderColor: '#E2E8F0',
-    marginTop: 8,
-  },
-  contactIconBg: {
-    backgroundColor: '#E0F2FE', // Light Sky Blue
-  },
-  contactLinks: {
-    marginTop: 16,
-    gap: 12,
-  },
-  emailButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 4,
+    backgroundColor: colors.background === '#000' ? '#222' : '#F9FAFB',
   },
   linkText: {
     fontSize: 15,
-    color: colors.primary || '#2563EB',
+    color: colors.primary || '#007AFF',
     fontWeight: '600',
-  },
-  secondaryEmail: {
-    fontSize: 14,
-    color: colors.muted || '#64748B',
+    marginTop: spacing(1.5),
     textDecorationLine: 'underline',
   },
-
-  // Footer
+  secondaryEmail: {
+    fontSize: 13,
+    color: colors.muted || '#888',
+    marginTop: 4,
+  },
   footer: {
-    marginTop: 32,
+    marginTop: spacing(1),
     alignItems: 'center',
-    marginBottom: 20,
-    gap: 4,
   },
   footerText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: colors.muted || '#94A3B8',
-  },
-  footerSubText: {
-    fontSize: 11,
-    color: '#CBD5E1',
+    color: colors.muted || '#999',
+    textAlign: 'center',
   },
 });

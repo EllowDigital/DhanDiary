@@ -1,566 +1,916 @@
-import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef, useCallback } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Keyboard,
-  Platform,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  useWindowDimensions,
   View,
+  StyleSheet,
+  FlatList,
+  Alert,
+  Modal,
+  ScrollView,
+  TouchableOpacity,
+  TouchableWithoutFeedback,
+  LayoutAnimation,
+  Platform,
+  UIManager,
+  StatusBar,
+  KeyboardAvoidingView,
+  Keyboard,
+  useWindowDimensions,
+  Animated,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import { useFocusEffect, useNavigation, type NavigationProp } from '@react-navigation/native';
+import { Text, Button, Input } from '@rneui/themed';
+import SimpleButtonGroup from '../components/SimpleButtonGroup';
 import CategoryPickerModal from '../components/CategoryPickerModal';
-import { ReportChoices } from '../components/ReportControls';
-import ScreenHeader from '../components/ScreenHeader';
-import TransactionCard from '../components/TransactionCard';
-import { useToast } from '../context/ToastContext';
+import MaterialIcon from '@expo/vector-icons/MaterialIcons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useEntries } from '../hooks/useEntries';
-import { useFinancePreferences } from '../hooks/useFinancePreferences';
-import type { LocalEntry } from '../db/entries';
-import type { CategoryRow } from '../db/categories';
-import { ensureCategory } from '../constants/categories';
-import { colors } from '../utils/design';
-import { currencyOf } from '../utils/financePreferences';
-import {
-  accountEntries,
-  applyTimeframeFilter,
-  categoryIndex,
-  entryDateFormatter,
-  formatUnits,
-  selectEntriesByType,
-  sortEntriesByMode,
-  summarizeByCurrency,
-  type CurrencySummary,
-  type EntrySortMode,
-  type EntryTimeframe,
-} from '../utils/entryFilters';
+import { useAuth } from '../hooks/useAuth';
+import { useToast } from '../context/ToastContext';
+import runInBackground from '../utils/background';
+import useDelayedLoading from '../hooks/useDelayedLoading';
+import FullScreenSpinner from '../components/FullScreenSpinner';
+import { colors, spacing } from '../utils/design';
+import { DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
+import ScreenHeader from '../components/ScreenHeader';
+import dayjs from 'dayjs';
+import { Swipeable } from 'react-native-gesture-handler';
 
-type Flow = 'in' | 'out' | 'all';
-type Routes = { AddEntry: { local_id?: string; type?: 'in' | 'out'; currency?: string } };
-const titles = { in: 'Income', out: 'Expenses', all: 'History' };
-const periods = {
-  all: 'All time',
-  '7d': 'Last 7 days',
-  month: 'This month',
-  '30d': 'Last 30 days',
-};
-const labels = { in: 'Total received', out: 'Total spent', all: 'Net balance' };
-
-function SummaryCard({
-  summary,
-  flow,
-  locale,
-  width,
-}: {
-  summary: CurrencySummary;
-  flow: Flow;
-  locale: string;
-  width?: number;
-}) {
-  const { currency, income, expense, topCategory, count, average } = summary;
-  const money = (value: bigint) => formatUnits(value, currency, locale);
-  const isHistory = flow === 'all';
-  const total = isHistory ? income - expense : flow === 'in' ? income : expense;
-  const color =
-    flow === 'out' || total < 0n ? '#B42318' : flow === 'in' ? '#107048' : colors.primary;
-  return (
-    <View style={[styles.summary, width ? { width } : undefined]}>
-      <View style={styles.summaryHeader}>
-        <Text style={styles.summaryLabel}>{labels[flow]}</Text>
-        <Text style={styles.count}>
-          {count.toLocaleString(locale)} {count === 1 ? 'entry' : 'entries'}
-        </Text>
-      </View>
-      <Text style={[styles.total, { color }]}>{money(total)}</Text>
-      <View style={styles.figures}>
-        <View style={styles.metric}>
-          <Text style={styles.metricLabel}>{isHistory ? 'Income' : 'Average'}</Text>
-          <Text style={styles.metricValue}>{money(isHistory ? income : average)}</Text>
-        </View>
-        <View style={styles.metric}>
-          <Text style={styles.metricLabel}>
-            {isHistory ? 'Expenses' : flow === 'in' ? 'Top source' : 'Top spending'}
-          </Text>
-          <Text style={styles.metricValue}>{isHistory ? money(expense) : topCategory}</Text>
-        </View>
-      </View>
-    </View>
-  );
+// Enable LayoutAnimation for Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-function Retry({ message, onPress }: { message: string; onPress: () => void }) {
-  return (
-    <View style={styles.center}>
-      <Text style={styles.error} accessibilityRole="alert">
-        {message}
-      </Text>
-      <TouchableOpacity style={styles.button} accessibilityRole="button" onPress={onPress}>
-        <Text style={styles.buttonText}>Retry</Text>
+// --- SWIPEABLE LIST ITEM ---
+const SwipeableHistoryItem = React.memo(({ item, onEdit, onDelete }: any) => {
+  const isIncome = item.type === 'in';
+  const color = isIncome ? colors.accentGreen : colors.text;
+  const iconName = isIncome ? 'arrow-downward' : 'arrow-upward';
+  const dateStr = dayjs(item.date || item.created_at).format('MMM D, h:mm A');
+  const swipeableRef = useRef<Swipeable>(null);
+
+  // Left Action (Revealed when Swiping Right ->) => EDIT
+  const renderLeftActions = (progress: any, dragX: any) => {
+    const scale = dragX.interpolate({
+      inputRange: [0, 80],
+      outputRange: [0, 1],
+      extrapolate: 'clamp',
+    });
+    return (
+      <TouchableOpacity
+        style={styles.leftAction}
+        onPress={() => {
+          swipeableRef.current?.close();
+          onEdit();
+        }}
+      >
+        <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
+          <MaterialIcon name="edit" size={24} color="white" />
+          <Text style={styles.actionText}>Edit</Text>
+        </Animated.View>
       </TouchableOpacity>
+    );
+  };
+
+  // Right Action (Revealed when Swiping Left <-) => DELETE
+  const renderRightActions = (progress: any, dragX: any) => {
+    const scale = dragX.interpolate({
+      inputRange: [-80, 0],
+      outputRange: [1, 0],
+      extrapolate: 'clamp',
+    });
+    return (
+      <TouchableOpacity
+        style={styles.rightAction}
+        onPress={() => {
+          swipeableRef.current?.close();
+          onDelete();
+        }}
+      >
+        <Animated.View style={{ transform: [{ scale }], alignItems: 'center' }}>
+          <MaterialIcon name="delete" size={24} color="white" />
+          <Text style={styles.actionText}>Delete</Text>
+        </Animated.View>
+      </TouchableOpacity>
+    );
+  };
+
+  return (
+    <Swipeable
+      ref={swipeableRef}
+      renderLeftActions={renderLeftActions}
+      renderRightActions={renderRightActions}
+      containerStyle={styles.swipeContainer}
+      friction={2}
+      leftThreshold={40}
+      rightThreshold={40}
+    >
+      <View style={styles.compactRow}>
+        <View style={[styles.compactIcon, { backgroundColor: isIncome ? '#ecfdf5' : '#fef2f2' }]}>
+          <MaterialIcon
+            name={iconName}
+            size={18}
+            color={isIncome ? colors.accentGreen : colors.accentRed}
+          />
+        </View>
+        <View style={styles.compactContent}>
+          <View style={styles.compactHeader}>
+            <Text style={styles.compactCategory} numberOfLines={1}>
+              {item.category}
+            </Text>
+            <Text style={[styles.compactAmount, { color }]}>
+              {isIncome ? '+' : '-'}₹{Number(item.amount).toLocaleString()}
+            </Text>
+          </View>
+          <View style={styles.compactSubRow}>
+            <Text style={styles.compactNote} numberOfLines={1}>
+              {item.note || 'No description'}
+            </Text>
+            <Text style={styles.compactDate}>{dateStr}</Text>
+          </View>
+        </View>
+      </View>
+    </Swipeable>
+  );
+});
+
+const HistoryScreen = () => {
+  const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const { entries = [], isLoading, updateEntry, deleteEntry } = useEntries(user?.id);
+  const { showToast } = useToast();
+  const showLoading = useDelayedLoading(Boolean(isLoading));
+  const { width } = useWindowDimensions();
+
+  // --- FILTERS STATE ---
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [quickFilter, setQuickFilter] = useState<'ALL' | 'WEEK' | 'MONTH'>('ALL');
+
+  // Advanced Filters
+  const [typeIndex, setTypeIndex] = useState(0); // 0:All, 1:In, 2:Out
+  const [startDate, setStartDate] = useState<Date | null>(null);
+  const [endDate, setEndDate] = useState<Date | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState('');
+
+  // Picker visibility
+  const [showStartPicker, setShowStartPicker] = useState(false);
+  const [showEndPicker, setShowEndPicker] = useState(false);
+
+  // --- EDIT STATE ---
+  const [editingEntry, setEditingEntry] = useState<any | null>(null);
+  const [editAmount, setEditAmount] = useState('');
+  const [editCategory, setEditCategory] = useState(DEFAULT_CATEGORY);
+  const [editNote, setEditNote] = useState('');
+  const [editTypeIndex, setEditTypeIndex] = useState(0);
+  const [editDate, setEditDate] = useState<Date | null>(null);
+  const [showEditDatePicker, setShowEditDatePicker] = useState(false);
+  const [showCategoryPicker, setShowCategoryPicker] = useState(false);
+
+  // --- FILTER LOGIC ---
+  const filtered = useMemo(() => {
+    let list = entries || [];
+
+    // Quick Filters (Pre-computation)
+    const now = dayjs();
+    if (quickFilter === 'WEEK') {
+      list = list.filter((e) => dayjs(e.created_at).isAfter(now.subtract(7, 'day')));
+    } else if (quickFilter === 'MONTH') {
+      list = list.filter((e) => dayjs(e.created_at).isSame(now, 'month'));
+    }
+
+    // Advanced Filters
+    if (typeIndex === 1) list = list.filter((e) => e.type === 'in');
+    if (typeIndex === 2) list = list.filter((e) => e.type === 'out');
+
+    if (startDate) list = list.filter((e) => new Date(e.created_at) >= startDate);
+    if (endDate) list = list.filter((e) => new Date(e.created_at) <= endDate);
+
+    if (categoryFilter) {
+      const q = categoryFilter.toLowerCase();
+      list = list.filter((e) => (e.category || '').toLowerCase().includes(q));
+    }
+
+    return list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  }, [entries, typeIndex, startDate, endDate, categoryFilter, quickFilter]);
+
+  // --- SUMMARY STATS ---
+  const summary = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    filtered.forEach((e) => {
+      const val = Number(e.amount) || 0;
+      if (e.type === 'in') totalIn += val;
+      else totalOut += val;
+    });
+    return {
+      net: totalIn - totalOut,
+      count: filtered.length,
+    };
+  }, [filtered]);
+
+  // --- HANDLERS ---
+  const toggleFilters = () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setFiltersExpanded(!filtersExpanded);
+  };
+
+  const clearFilters = () => {
+    setTypeIndex(0);
+    setStartDate(null);
+    setEndDate(null);
+    setCategoryFilter('');
+    setQuickFilter('ALL');
+  };
+
+  const openEdit = useCallback((item: any) => {
+    setEditingEntry(item);
+    setEditAmount(String(item.amount));
+    setEditCategory(ensureCategory(item.category));
+    setEditNote(item.note || '');
+    setEditTypeIndex(item.type === 'in' ? 1 : 0);
+    setEditDate(new Date(item.date || item.created_at));
+  }, []);
+
+  const handleSaveEdit = async () => {
+    if (!editingEntry) return;
+    const amt = parseFloat(editAmount);
+    if (isNaN(amt) || amt <= 0)
+      return Alert.alert('Invalid Amount', 'Please enter a valid number.');
+
+    setEditingEntry(null);
+    showToast('Updating...');
+
+    runInBackground(async () => {
+      try {
+        const updates: any = {
+          amount: amt,
+          category: editCategory,
+          note: editNote,
+          type: editTypeIndex === 1 ? 'in' : 'out',
+          date: editDate,
+        };
+        await updateEntry({ local_id: editingEntry.local_id, updates });
+        showToast('Updated successfully');
+      } catch (err: any) {
+        showToast('Update failed');
+      }
+    });
+  };
+
+  const handleDelete = useCallback(
+    (id: string) => {
+      Alert.alert('Delete Transaction', 'This cannot be undone.', [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            // Visual feedback before deletion
+            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+            showToast('Deleting...');
+            runInBackground(async () => {
+              await deleteEntry(id);
+              showToast('Deleted');
+            });
+          },
+        },
+      ]);
+    },
+    [deleteEntry, showToast]
+  );
+
+  const quickAmounts = ['100', '500', '1000', '2000'];
+
+  // --- HEADER RENDER ---
+  const renderHeader = () => (
+    <View style={styles.headerContainer}>
+      {/* Compact Summary Card */}
+      <View style={styles.compactHero}>
+        <View>
+          <Text style={styles.heroLabel}>Net Result (Selected Period)</Text>
+          <Text
+            style={[
+              styles.heroValue,
+              { color: summary.net >= 0 ? colors.primary : colors.accentRed },
+            ]}
+          >
+            {summary.net >= 0 ? '+' : ''}₹{Math.abs(summary.net).toLocaleString()}
+          </Text>
+        </View>
+        <View style={styles.countChip}>
+          <Text style={styles.countText}>{summary.count} Txns</Text>
+        </View>
+      </View>
+
+      {/* Quick Filter Chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {['ALL', 'WEEK', 'MONTH'].map((f) => (
+          <TouchableOpacity
+            key={f}
+            onPress={() => setQuickFilter(f as any)}
+            style={[styles.filterChip, quickFilter === f && styles.filterChipActive]}
+          >
+            <Text style={[styles.filterChipText, quickFilter === f && styles.filterChipTextActive]}>
+              {f === 'ALL' ? 'All Time' : f === 'WEEK' ? 'This Week' : 'This Month'}
+            </Text>
+          </TouchableOpacity>
+        ))}
+        <TouchableOpacity style={styles.filterIconBtn} onPress={toggleFilters}>
+          <MaterialIcon
+            name="tune"
+            size={20}
+            color={filtersExpanded ? colors.primary : colors.muted}
+          />
+        </TouchableOpacity>
+      </ScrollView>
+
+      {/* Expandable Advanced Filters */}
+      {filtersExpanded && (
+        <View style={styles.advancedFilters}>
+          <SimpleButtonGroup
+            buttons={['All Types', 'Income', 'Expense']}
+            selectedIndex={typeIndex}
+            onPress={setTypeIndex}
+            containerStyle={{ marginBottom: 12, height: 36 }}
+            textStyle={{ fontSize: 13 }}
+          />
+
+          <View style={styles.dateRow}>
+            <Button
+              title={startDate ? dayjs(startDate).format('DD MMM') : 'Start'}
+              type="outline"
+              buttonStyle={styles.dateBtn}
+              titleStyle={styles.dateBtnText}
+              onPress={() => setShowStartPicker(true)}
+              icon={
+                <MaterialIcon
+                  name="calendar-today"
+                  size={14}
+                  color={colors.primary}
+                  style={{ marginRight: 4 }}
+                />
+              }
+            />
+            <Text style={{ alignSelf: 'center', color: colors.muted }}>-</Text>
+            <Button
+              title={endDate ? dayjs(endDate).format('DD MMM') : 'End'}
+              type="outline"
+              buttonStyle={styles.dateBtn}
+              titleStyle={styles.dateBtnText}
+              onPress={() => setShowEndPicker(true)}
+              icon={
+                <MaterialIcon
+                  name="calendar-today"
+                  size={14}
+                  color={colors.primary}
+                  style={{ marginRight: 4 }}
+                />
+              }
+            />
+          </View>
+
+          {(showStartPicker || showEndPicker) && (
+            <DateTimePicker
+              value={new Date()}
+              mode="date"
+              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              onChange={(e, d) => {
+                if (showStartPicker) {
+                  setShowStartPicker(false);
+                  if (d) setStartDate(d);
+                } else {
+                  setShowEndPicker(false);
+                  if (d) setEndDate(d);
+                }
+              }}
+            />
+          )}
+
+          <Input
+            placeholder="Search category or notes..."
+            value={categoryFilter}
+            onChangeText={setCategoryFilter}
+            inputContainerStyle={styles.searchInput}
+            inputStyle={{ fontSize: 14 }}
+            leftIcon={<MaterialIcon name="search" size={18} color={colors.muted} />}
+          />
+
+          <TouchableOpacity onPress={clearFilters} style={{ alignSelf: 'flex-end' }}>
+            <Text style={styles.clearText}>Reset Filters</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* User Hint for Swipe */}
+      {filtered.length > 0 && (
+        <View style={styles.tipContainer}>
+          <MaterialIcon name="touch-app" size={14} color={colors.muted} />
+          <Text style={styles.tipText}>
+            Swipe <Text style={{ fontWeight: '700', color: colors.primary }}>Left</Text> to Delete •
+            Swipe <Text style={{ fontWeight: '700', color: colors.accentRed }}>Right</Text> to Edit
+          </Text>
+        </View>
+      )}
     </View>
   );
-}
 
-// Key the list by owner so a session change also discards filters, notes and row callbacks.
-export function TransactionListScreen({ flow }: { flow: Flow }) {
-  const { ownerId, ready, error, retry, preferences, categories } = useFinancePreferences();
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" />
-      <ScreenHeader title={titles[flow]} useSafeAreaPadding={false} />
-      {error ? (
-        <Retry message="Unable to open account settings." onPress={() => void retry()} />
-      ) : !ready || !ownerId ? (
-        <ActivityIndicator color={colors.primary} accessibilityLabel="Opening account" />
-      ) : (
-        <AccountList
-          key={ownerId}
-          owner={ownerId}
-          flow={flow}
-          locale={preferences.locale}
-          categories={categories}
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+
+      <View style={{ paddingHorizontal: width >= 768 ? spacing(4) : 0 }}>
+        <ScreenHeader
+          title="History"
+          subtitle="Transaction log"
+          showScrollHint={false}
+          useSafeAreaPadding={false}
+        />
+      </View>
+
+      <FlatList
+        data={filtered}
+        keyExtractor={(item) => item.local_id}
+        renderItem={({ item }) => (
+          <SwipeableHistoryItem
+            item={item}
+            onEdit={() => openEdit(item)}
+            onDelete={() => handleDelete(item.local_id)}
+          />
+        )}
+        ListHeaderComponent={renderHeader}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: insets.bottom + 80 },
+          width >= 768 && { paddingHorizontal: spacing(4) },
+        ]}
+        initialNumToRender={15}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        ListEmptyComponent={
+          !showLoading ? (
+            <View style={styles.emptyState}>
+              <MaterialIcon name="receipt-long" size={48} color={colors.border} />
+              <Text style={styles.emptyText}>No records found</Text>
+            </View>
+          ) : null
+        }
+      />
+
+      <FullScreenSpinner visible={showLoading} />
+
+      {/* EDIT MODAL */}
+      <Modal
+        visible={!!editingEntry}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setEditingEntry(null)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
+        >
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <View style={styles.modalOverlay}>
+              <View
+                style={[styles.modalContent, { maxWidth: 600, alignSelf: 'center', width: '100%' }]}
+              >
+                <View style={styles.sheetHandle} />
+                <View style={styles.modalHeaderRow}>
+                  <Text style={styles.modalTitle}>Edit Transaction</Text>
+                  <TouchableOpacity onPress={() => setEditingEntry(null)} style={styles.closeBtn}>
+                    <MaterialIcon name="close" size={22} color={colors.text} />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView showsVerticalScrollIndicator={false}>
+                  <SimpleButtonGroup
+                    buttons={['Expense', 'Income']}
+                    selectedIndex={editTypeIndex}
+                    onPress={setEditTypeIndex}
+                    containerStyle={{ marginBottom: 16 }}
+                  />
+
+                  <Input
+                    label="Amount"
+                    value={editAmount}
+                    onChangeText={setEditAmount}
+                    keyboardType="numeric"
+                    inputContainerStyle={styles.modalInput}
+                    leftIcon={<MaterialIcon name="currency-rupee" size={16} color={colors.muted} />}
+                  />
+
+                  <View style={styles.quickRow}>
+                    {quickAmounts.map((preset) => (
+                      <TouchableOpacity
+                        key={preset}
+                        onPress={() => setEditAmount(preset)}
+                        style={styles.quickChip}
+                      >
+                        <Text style={styles.quickChipText}>₹{preset}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  <View style={styles.rowInputs}>
+                    <TouchableOpacity
+                      style={styles.pickerBtn}
+                      onPress={() => setShowCategoryPicker(true)}
+                    >
+                      <Text style={styles.pickerLabel}>Category</Text>
+                      <View style={styles.pickerValueRow}>
+                        <Text style={styles.pickerValue}>{editCategory}</Text>
+                        <MaterialIcon name="arrow-drop-down" size={20} color={colors.muted} />
+                      </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.pickerBtn}
+                      onPress={() => setShowEditDatePicker(true)}
+                    >
+                      <Text style={styles.pickerLabel}>Date</Text>
+                      <View style={styles.pickerValueRow}>
+                        <Text style={styles.pickerValue}>
+                          {editDate ? dayjs(editDate).format('DD MMM YYYY') : 'Select'}
+                        </Text>
+                        <MaterialIcon name="event" size={18} color={colors.muted} />
+                      </View>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Input
+                    label="Note"
+                    value={editNote}
+                    onChangeText={setEditNote}
+                    inputContainerStyle={styles.modalInput}
+                    placeholder="Description..."
+                    leftIcon={<MaterialIcon name="edit" size={16} color={colors.muted} />}
+                  />
+
+                  <Button
+                    title="Save Changes"
+                    onPress={handleSaveEdit}
+                    buttonStyle={{ backgroundColor: colors.primary, borderRadius: 12, height: 50 }}
+                    containerStyle={{ marginTop: 10 }}
+                  />
+                </ScrollView>
+              </View>
+            </View>
+          </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <CategoryPickerModal
+        visible={showCategoryPicker}
+        onClose={() => setShowCategoryPicker(false)}
+        onSelect={(c) => {
+          setEditCategory(c);
+          setShowCategoryPicker(false);
+        }}
+      />
+
+      {showEditDatePicker && (
+        <DateTimePicker
+          value={editDate || new Date()}
+          mode="date"
+          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+          onChange={(e, d) => {
+            setShowEditDatePicker(false);
+            if (d) setEditDate(d);
+          }}
         />
       )}
     </SafeAreaView>
   );
-}
+};
 
-function AccountList({
-  owner,
-  flow,
-  locale,
-  categories,
-}: {
-  owner: string;
-  flow: Flow;
-  locale: string;
-  categories: CategoryRow[];
-}) {
-  const { entries, isLoading, error, refetch, deleteEntry } = useEntries(owner);
-  const rows = useMemo(() => accountEntries(owner, entries), [owner, entries]);
-  const navigation = useNavigation<NavigationProp<Routes>>();
-  const { showToast } = useToast();
-  const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const cardWidth = Math.max(180, Math.min(340, width - insets.left - insets.right - 66));
-  const [timeframe, setTimeframe] = useState<EntryTimeframe>('all');
-  const [sort, setSort] = useState<EntrySortMode>('recent');
-  const [category, setCategory] = useState<string>();
-  const [currency, setCurrency] = useState('all');
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const query = useDeferredValue(search.trim().toLowerCase());
-  const [today, setToday] = useState(Date.now);
-  useFocusEffect(
-    useCallback(() => {
-      setToday(Date.now());
-    }, [])
-  );
-
-  const categoryById = useMemo(() => categoryIndex(owner, categories), [owner, categories]);
-  const dateFormat = useMemo(() => entryDateFormatter(locale), [locale]);
-  const source = useMemo(() => {
-    const typed = flow === 'all' ? (rows ?? []) : selectEntriesByType(rows ?? [], flow);
-    const labels = new Set<string>();
-    const codes = new Set<string>();
-    try {
-      for (const entry of typed) {
-        labels.add(ensureCategory(entry.category));
-        codes.add(currencyOf(entry));
-      }
-    } catch {
-      return null;
-    }
-    return {
-      typed,
-      labels: [...labels].sort((a, b) => a.localeCompare(b, locale)),
-      currencies: ['all', ...[...codes].sort()],
-    };
-  }, [rows, flow, locale]);
-  const filtered = useMemo(() => {
-    const range = applyTimeframeFilter(source?.typed ?? [], timeframe, today);
-    if (currency === 'all' && !category && !query) return range;
-    return range.filter((entry) => {
-      if (currency !== 'all' && currencyOf(entry) !== currency) return false;
-      const name = ensureCategory(entry.category);
-      if (category && name !== category) return false;
-      if (!query) return true;
-      const linked = entry.category_id && categoryById.get(entry.category_id);
-      return (
-        name.toLowerCase().includes(query) ||
-        (linked && linked.name.toLowerCase().includes(query)) ||
-        currencyOf(entry).toLowerCase().includes(query) ||
-        entry.note?.toLowerCase().includes(query)
-      );
-    });
-  }, [source, timeframe, today, currency, category, query, categoryById]);
-  const summaries = useMemo(() => {
-    try {
-      return summarizeByCurrency(filtered);
-    } catch {
-      // Keep malformed historical entries visible for correction. Never show partial totals.
-      return null;
-    }
-  }, [filtered]);
-  const sorted = useMemo(
-    () => sortEntriesByMode(filtered, summaries ? sort : 'recent'),
-    [filtered, sort, summaries]
-  );
-
-  const edit = useCallback(
-    (item: LocalEntry) => {
-      navigation.navigate('AddEntry', { local_id: item.local_id });
-    },
-    [navigation]
-  );
-  const remove = useCallback(
-    (id: string) => {
-      Alert.alert(
-        'Delete transaction?',
-        'This entry will be removed from your other devices after sync.',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Delete',
-            style: 'destructive',
-            onPress: async () => {
-              try {
-                await deleteEntry(id);
-                showToast('Transaction deleted');
-              } catch {
-                showToast('Could not delete the transaction.', 'error');
-              }
-            },
-          },
-        ]
-      );
-    },
-    [deleteEntry, showToast]
-  );
-  const renderRow = useCallback(
-    ({ item }: { item: LocalEntry }) => (
-      <TransactionCard
-        item={item}
-        category={item.category_id ? categoryById.get(item.category_id) : undefined}
-        locale={locale}
-        dateFormat={dateFormat}
-        onEdit={edit}
-        onDelete={remove}
-      />
-    ),
-    [categoryById, locale, dateFormat, edit, remove]
-  );
-  const reset = () => {
-    setTimeframe('all');
-    setSearch('');
-    setCurrency('all');
-    setCategory(undefined);
-  };
-
-  if (isLoading)
-    return <ActivityIndicator accessibilityLabel="Loading transactions" color={colors.primary} />;
-  if (error || !rows || !source)
-    return (
-      <Retry
-        message="Unable to read the transactions for this account."
-        onPress={() => void refetch()}
-      />
-    );
-  const mixed = !!summaries && summaries.length > 1;
-  const filteredView = timeframe !== 'all' || !!category || currency !== 'all' || !!search;
-  const header = (
-    <View style={styles.header}>
-      <View style={styles.search}>
-        <MaterialIcon name="search" size={21} color={colors.muted} />
-        <TextInput
-          accessibilityLabel="Search by note, category or currency"
-          placeholder="Note, category or currency"
-          placeholderTextColor={colors.muted}
-          value={search}
-          maxLength={160}
-          onChangeText={setSearch}
-          style={styles.input}
-          returnKeyType="search"
-          autoCorrect={false}
-        />
-        {!!search && (
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Clear search"
-            style={styles.iconButton}
-            onPress={() => setSearch('')}
-          >
-            <MaterialIcon name="close" color={colors.subtleText} size={20} />
-          </TouchableOpacity>
-        )}
-      </View>
-      <ReportChoices
-        label="Time period"
-        options={['all', '7d', 'month', '30d'] as const}
-        selected={timeframe}
-        onSelect={setTimeframe}
-        format={(period) => periods[period]}
-      />
-      {(source.currencies.length > 2 || currency !== 'all') && (
-        <ReportChoices
-          label="Currency"
-          options={source.currencies}
-          selected={currency}
-          onSelect={setCurrency}
-          format={(code) => (code === 'all' ? 'All currencies' : code)}
-        />
-      )}
-      <View style={styles.filterRow}>
-        <TouchableOpacity
-          style={styles.category}
-          accessibilityRole="button"
-          accessibilityLabel={'Filter by category, ' + (category ?? 'all')}
-          onPress={() => {
-            Keyboard.dismiss();
-            setPickerOpen(true);
-          }}
-        >
-          <MaterialIcon name="category" size={18} color={colors.primary} />
-          <Text numberOfLines={2} style={styles.categoryText}>
-            {category ?? 'All categories'}
-          </Text>
-          <MaterialIcon name="expand-more" size={20} color={colors.muted} />
-        </TouchableOpacity>
-        {category && (
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Clear category filter"
-            style={styles.iconButton}
-            onPress={() => setCategory(undefined)}
-          >
-            <MaterialIcon name="close" color={colors.subtleText} size={20} />
-          </TouchableOpacity>
-        )}
-        {filteredView && (
-          <TouchableOpacity accessibilityRole="button" onPress={reset} style={styles.reset}>
-            <Text style={styles.link}>Reset</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {!summaries ? (
-        <Text style={styles.error} accessibilityRole="alert">
-          Totals unavailable. A transaction has an unsupported currency or amount.
-        </Text>
-      ) : mixed ? (
-        <ScrollView
-          horizontal
-          contentContainerStyle={styles.cards}
-          keyboardShouldPersistTaps="handled"
-        >
-          {summaries.map((summary) => (
-            <SummaryCard
-              key={summary.currency}
-              summary={summary}
-              width={cardWidth}
-              flow={flow}
-              locale={locale}
-            />
-          ))}
-        </ScrollView>
-      ) : summaries.length === 1 ? (
-        <SummaryCard summary={summaries[0]} flow={flow} locale={locale} />
-      ) : null}
-
-      {!!sorted.length && (
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>
-            Transactions ({sorted.length.toLocaleString(locale)})
-          </Text>
-          {!!summaries && (
-            <TouchableOpacity
-              style={styles.sort}
-              accessibilityRole="button"
-              accessibilityLabel={
-                sort === 'recent'
-                  ? 'Sort by highest amount within each currency'
-                  : 'Sort by newest transaction'
-              }
-              onPress={() => setSort(sort === 'recent' ? 'amount' : 'recent')}
-            >
-              <MaterialIcon name="sort" size={19} color={colors.primary} />
-              <Text style={styles.link}>
-                {sort === 'recent' ? 'Newest' : mixed ? 'Highest by currency' : 'Highest'}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      )}
-    </View>
-  );
-
-  return (
-    <>
-      <FlatList
-        data={sorted}
-        renderItem={renderRow}
-        keyExtractor={(item) => item.local_id}
-        ListHeaderComponent={header}
-        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 80 }]}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        initialNumToRender={10}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        removeClippedSubviews={Platform.OS === 'android'}
-        ListEmptyComponent={
-          <View style={styles.center}>
-            <MaterialIcon name="receipt-long" size={40} color={colors.muted} />
-            <Text style={styles.empty}>
-              {filteredView ? 'No matching transactions' : 'No transactions yet'}
-            </Text>
-            {filteredView && (
-              <TouchableOpacity accessibilityRole="button" onPress={reset} style={styles.reset}>
-                <Text style={styles.link}>Clear filters</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              style={styles.button}
-              accessibilityRole="button"
-              onPress={() =>
-                navigation.navigate('AddEntry', {
-                  type: flow === 'all' ? undefined : flow,
-                  currency: currency === 'all' ? undefined : currency,
-                })
-              }
-            >
-              <Text style={styles.buttonText}>
-                {flow === 'all' ? 'Add transaction' : flow === 'in' ? 'Add income' : 'Add expense'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        }
-      />
-      {pickerOpen && (
-        <CategoryPickerModal
-          visible
-          categories={source.labels}
-          selected={category}
-          title="Filter by category"
-          onClose={() => setPickerOpen(false)}
-          onSelect={(name: string) => {
-            setCategory(name);
-            setPickerOpen(false);
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-export default function HistoryScreen() {
-  return <TransactionListScreen flow="all" />;
-}
+export default HistoryScreen;
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  list: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16 },
-  header: { gap: 6, paddingTop: 4, marginBottom: 8 },
-  search: {
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  listContent: {
+    paddingHorizontal: 16,
+  },
+  headerContainer: {
+    marginBottom: 8,
+    marginTop: 16,
+  },
+
+  /* COMPACT HERO */
+  compactHero: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingLeft: 14,
-    minHeight: 48,
     backgroundColor: colors.card,
-    borderRadius: 14,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  input: { flex: 1, minHeight: 48, paddingHorizontal: 10, fontSize: 15, color: colors.text },
-  filterRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
-  category: {
-    flex: 1,
-    minHeight: 46,
+  heroLabel: {
+    fontSize: 11,
+    color: colors.muted,
+    textTransform: 'uppercase',
+    fontWeight: '700',
+  },
+  heroValue: {
+    fontSize: 22,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  countChip: {
+    backgroundColor: colors.surfaceMuted,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    gap: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 14,
-    borderColor: colors.border,
-    borderWidth: 1,
-    backgroundColor: colors.card,
+    borderRadius: 20,
   },
-  categoryText: { flex: 1, fontWeight: '600', color: colors.strongMuted, fontSize: 14 },
-  iconButton: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  reset: { minHeight: 44, paddingHorizontal: 10, justifyContent: 'center' },
-  link: { fontSize: 14, color: colors.primary, fontWeight: '700', flexShrink: 1 },
-  cards: { gap: 12, paddingBottom: 6 },
-  summary: {
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 18,
-    padding: 16,
-    gap: 8,
-  },
-  summaryHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  summaryLabel: { color: colors.subtleText, fontSize: 14, fontWeight: '600' },
-  count: {
-    fontWeight: '600',
-    color: colors.strongMuted,
-    backgroundColor: colors.surfaceMuted,
-    borderRadius: 10,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
+  countText: {
     fontSize: 12,
+    fontWeight: '600',
+    color: colors.text,
   },
-  total: { fontWeight: '800', fontSize: 25, fontVariant: ['tabular-nums'] },
-  figures: {
+
+  /* CHIPS */
+  chipRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-    borderTopWidth: 1,
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 4,
+    paddingRight: 10,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: colors.card,
+    borderWidth: 1,
     borderColor: colors.border,
-    paddingTop: 12,
+  },
+  filterChipActive: {
+    backgroundColor: colors.text,
+    borderColor: colors.text,
+  },
+  filterChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.muted,
+  },
+  filterChipTextActive: {
+    color: colors.background,
+  },
+  filterIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.card,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginLeft: 4,
+  },
+
+  /* ADVANCED FILTERS */
+  advancedFilters: {
+    marginTop: 12,
+    backgroundColor: colors.card,
+    padding: 16,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    gap: 10,
+  },
+  dateBtn: {
+    borderColor: colors.border,
+    borderRadius: 8,
+    height: 36,
+    paddingVertical: 0,
+    minWidth: 100,
+  },
+  dateBtnText: {
+    fontSize: 12,
+    color: colors.text,
+  },
+  searchInput: {
+    backgroundColor: colors.surfaceMuted,
+    borderBottomWidth: 0,
+    borderRadius: 10,
+    height: 40,
+    paddingHorizontal: 8,
+  },
+  clearText: {
+    color: colors.accentRed,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 8,
+  },
+
+  /* TIP */
+  tipContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+    marginBottom: 8,
+    gap: 6,
+    opacity: 0.8,
+  },
+  tipText: {
+    fontSize: 12,
+    color: colors.muted,
+  },
+
+  /* COMPACT ITEM */
+  swipeContainer: {
+    marginBottom: 8,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  compactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.card,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.03)',
+    height: 72,
+  },
+  compactIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  compactContent: {
+    flex: 1,
+  },
+  compactHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  compactCategory: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.text,
+    flex: 1,
+    marginRight: 8,
+  },
+  compactAmount: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  compactSubRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  compactNote: {
+    fontSize: 12,
+    color: colors.muted,
+    flex: 1,
+    marginRight: 8,
+  },
+  compactDate: {
+    fontSize: 11,
+    color: colors.subtleText,
+  },
+
+  /* SWIPE ACTIONS */
+  leftAction: {
+    backgroundColor: '#3b82f6', // Blue for Edit (Appears on Left when Swiping Right)
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 80,
+    height: '100%',
+    borderRadius: 14,
+    marginRight: 10,
+  },
+  rightAction: {
+    backgroundColor: '#ef4444', // Red for Delete (Appears on Right when Swiping Left)
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 80,
+    height: '100%',
+    borderRadius: 14,
+    marginLeft: 10,
+  },
+  actionText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '600',
     marginTop: 4,
   },
-  metric: { flexGrow: 1, flexShrink: 1, flexBasis: 120, gap: 4 },
-  metricLabel: { fontSize: 12, color: colors.subtleText },
-  metricValue: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+
+  /* EMPTY STATE */
+  emptyState: {
     alignItems: 'center',
+    paddingVertical: 60,
+    opacity: 0.6,
+  },
+  emptyText: {
+    marginTop: 12,
+    color: colors.muted,
+    fontSize: 15,
+  },
+
+  /* MODAL */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: colors.card,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '85%',
+  },
+  sheetHandle: {
+    width: 40,
+    height: 4,
+    backgroundColor: colors.border,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 20,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
     justifyContent: 'space-between',
-    gap: 4,
+    marginBottom: 20,
   },
-  sectionTitle: { fontWeight: '700', fontSize: 16, color: colors.text, flexShrink: 1 },
-  sort: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
-  center: { padding: 24, gap: 12, alignItems: 'center' },
-  empty: { fontSize: 16, fontWeight: '600', color: colors.subtleText, textAlign: 'center' },
-  error: { fontSize: 14, color: '#B42318', textAlign: 'center', paddingVertical: 12 },
-  button: {
-    minHeight: 48,
-    borderRadius: 14,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    justifyContent: 'center',
-    backgroundColor: colors.primary,
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.text,
   },
-  buttonText: { fontSize: 15, fontWeight: '700', color: colors.white, textAlign: 'center' },
+  closeBtn: {
+    padding: 4,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: 20,
+  },
+  modalInput: {
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+  },
+  quickRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 20,
+  },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  quickChipText: {
+    fontSize: 12,
+    color: colors.text,
+    fontWeight: '600',
+  },
+  rowInputs: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 16,
+  },
+  pickerBtn: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    padding: 12,
+  },
+  pickerLabel: {
+    fontSize: 11,
+    color: colors.muted,
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  pickerValueRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  pickerValue: {
+    fontSize: 14,
+    color: colors.text,
+    fontWeight: '500',
+  },
 });

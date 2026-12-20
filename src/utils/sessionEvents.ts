@@ -1,4 +1,4 @@
-import type { Session } from '../db/session';
+type Session = { id: string; name: string; email: string } | null;
 
 const subs: Array<(s: Session) => void> = [];
 

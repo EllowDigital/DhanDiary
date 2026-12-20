@@ -9,197 +9,53 @@ import {
   ScrollView,
   Share,
   Alert,
+  Modal,
   Animated,
   Easing,
   StatusBar,
   useWindowDimensions,
   Clipboard,
+  Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Text } from '@rneui/themed';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Updates from 'expo-updates';
-import NetInfo from '@react-native-community/netinfo';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 
-// --- CUSTOM HOOKS & UTILS ---
-// Ensure these paths do not create circular dependencies
-import { useInternetStatus } from '../hooks/useInternetStatus';
-import { useNeonStatus, describeNeonHealth } from '../hooks/useNeonStatus';
-import { colors } from '../utils/design';
-import { useToast } from '../context/ToastContext';
+// --- PLACEHOLDERS (Replace with your actual imports) ---
 import ScreenHeader from '../components/ScreenHeader';
-import UpdateManager from '../services/UpdateManager';
+import getLatestShareLink from '../utils/shareLink';
+const pkg = require('../../package.json');
+
+// --- THEME CONFIGURATION ---
+const theme = {
+  background: '#F8F9FA',
+  surface: '#FFFFFF',
+  primary: '#2563EB',
+  primarySoft: '#EFF6FF',
+  text: '#1E293B',
+  textSecondary: '#64748B',
+  accentGreen: '#10B981',
+  accentRed: '#EF4444',
+  heroBg: '#0F172A',
+  border: '#E2E8F0', // Slightly darker border for the grid
+};
 
 // --- CONSTANTS ---
-const ELLOW_URL = 'https://www.ellowdigital.space';
-const APP_WEBSITE_URL = 'https://dhandiary.netlify.app';
+const ELLOW_URL = 'https://ellowdigital.netlify.app';
 const BRAND_NAME = 'EllowDigital';
+const BUILD_TYPE =
+  Constants.expoConfig?.extra?.BUILD_TYPE || (pkg.version.includes('beta') ? 'Beta' : 'Release');
 
-// Safe Version Access using Expo Constants instead of require('package.json')
-const APP_VERSION =
-  Constants.expoConfig?.version ||
-  (Constants as any)?.manifest2?.version ||
-  (Constants as any)?.manifest?.version ||
-  '1.0.0';
-const BUILD_TYPE = Constants.expoConfig?.extra?.BUILD_TYPE || (__DEV__ ? 'Development' : 'Release');
-
-// Mock Share Link (Replace with your actual dynamic link logic if needed)
-const getLatestShareLink = async () => APP_WEBSITE_URL;
-
-// --- THEME ---
-// --- THEME ---
-// Mapping strictly to design system to avoid fragmentation
-const theme = {
-  background: colors.background,
-  surface: colors.card,
-  primary: colors.primary,
-  primarySoft: colors.primarySoft,
-  text: colors.text,
-  textSecondary: colors.muted,
-  accentGreen: colors.accentGreen,
-  accentRed: colors.accentRed,
-  heroBg: '#0F172A', // Custom dark shade for Hero Only
-  border: colors.border,
-};
-
-// --- COMPONENT: SYSTEM STATUS PILL ---
-const SystemStatus: React.FC = () => {
-  const isOnline = useInternetStatus();
-  const health = useNeonStatus(5000);
-  const desc = describeNeonHealth(health);
-
-  // Decide visual state
-  let dotColor: string;
-  let label: string;
-  let tone: 'positive' | 'warning' | 'neutral';
-
-  if (!health.isConfigured) {
-    label = 'Local mode · cloud not configured';
-    dotColor = '#64748B';
-    tone = 'neutral';
-  } else if (!isOnline) {
-    label = 'You are offline';
-    dotColor = '#EF4444';
-    tone = 'warning';
-  } else {
-    if (desc.tone === 'positive') {
-      label = 'System Operational';
-      dotColor = '#10B981';
-      tone = 'positive';
-      if (desc.label && desc.label !== 'Cloud good') label = `Operational · ${desc.label}`;
-    } else if (desc.tone === 'warning') {
-      label = desc.label || 'Reconnecting…';
-      dotColor = '#F59E0B';
-      tone = 'warning';
-    } else {
-      label = desc.label || 'Checking link…';
-      dotColor = '#94A3B8';
-      tone = 'neutral';
-    }
-  }
-
-  return (
-    <View
-      style={[
-        styles.activePill,
-        tone === 'positive'
-          ? styles.pillPositive
-          : tone === 'warning'
-            ? styles.pillWarning
-            : styles.pillNeutral,
-      ]}
-    >
-      <View style={[styles.activeDot, { backgroundColor: dotColor }]} />
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.activeText,
-          tone === 'positive'
-            ? { color: '#065F46' }
-            : tone === 'warning'
-              ? { color: '#92400E' }
-              : { color: '#475569' },
-          { flexShrink: 1 },
-        ]}
-      >
-        {label}
-      </Text>
-    </View>
-  );
-};
-
-// --- COMPONENT: GRID ITEM ---
-const GridItem = ({
-  label,
-  value,
-  isBadge,
-  borderRight,
-  borderBottom,
-  onPress,
-  actionIcon,
-}: {
-  label: string;
-  value: string;
-  isBadge?: boolean;
-  borderRight?: boolean;
-  borderBottom?: boolean;
-  onPress?: () => void;
-  actionIcon?: any;
-}) => (
-  <TouchableOpacity
-    style={[
-      styles.gridItem,
-      borderRight && { borderRightWidth: 1, borderRightColor: theme.border },
-      borderBottom && { borderBottomWidth: 1, borderBottomColor: theme.border },
-    ]}
-    onPress={onPress}
-    activeOpacity={onPress ? 0.6 : 1}
-    disabled={!onPress}
-  >
-    <Text style={styles.gridLabel}>{label}</Text>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-      {isBadge ? (
-        <View
-          style={[
-            styles.badge,
-            {
-              backgroundColor:
-                value === 'Production' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(37, 99, 235, 0.15)',
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.badgeText,
-              { color: value === 'Production' ? theme.accentGreen : theme.primary },
-            ]}
-          >
-            {value}
-          </Text>
-        </View>
-      ) : (
-        <Text style={styles.gridValue}>{value}</Text>
-      )}
-      {actionIcon && <MaterialIcon name={actionIcon} size={14} color={theme.primary} />}
-    </View>
-  </TouchableOpacity>
-);
-
-// --- MAIN SCREEN ---
 const AboutScreen: React.FC = () => {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const isCompact = width < 360;
-  const isVeryCompact = width < 330;
   const isExpoGo = Constants.appOwnership === 'expo';
-  const isOnline = useInternetStatus();
-  const { showToast, showActionToast } = useToast();
-  const [scrollOffset, setScrollOffset] = useState(0);
 
-  // Animations
+  // --- ANIMATIONS ---
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(20)).current;
+  const slideAnim = useRef(new Animated.Value(30)).current;
 
   useEffect(() => {
     Animated.parallel([
@@ -209,329 +65,377 @@ const AboutScreen: React.FC = () => {
         useNativeDriver: true,
         easing: Easing.out(Easing.cubic),
       }),
-      Animated.spring(slideAnim, {
+      Animated.timing(slideAnim, {
         toValue: 0,
-        friction: 8,
-        tension: 40,
+        duration: 600,
         useNativeDriver: true,
+        easing: Easing.out(Easing.cubic),
       }),
     ]).start();
-  }, [fadeAnim, slideAnim]);
-
-  // --- UPDATE MANAGER INTEGRATION ---
-  const [updateState, setUpdateState] =
-    useState<import('../services/UpdateManager').UpdateState>('IDLE');
-
-  useEffect(() => {
-    const unsub = UpdateManager.subscribe(setUpdateState);
-    return unsub;
   }, []);
 
-  const handleUpdateAction = useCallback(async () => {
-    if (isExpoGo) {
-      showToast('Updates managed by Expo Go', 'info');
-      return;
-    }
+  // --- STATE ---
+  const [checking, setChecking] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [failureCount, setFailureCount] = useState(0);
 
-    if (updateState === 'READY') {
-      Alert.alert('Restart Required', 'The app will restart to apply the update.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Restart', onPress: () => UpdateManager.reload() },
-      ]);
-      return;
-    }
+  useEffect(() => {
+    AsyncStorage.getItem('UPDATE_FAIL_COUNT').then((val) => {
+      if (val) setFailureCount(Number(val));
+    });
+  }, []);
 
-    if (updateState === 'IDLE' || updateState === 'ERROR') {
-      if (!isOnline) {
-        showToast('You are offline', 'info');
-        return;
+  // --- UPDATE LOGIC (Original) ---
+  const checkForUpdates = useCallback(async () => {
+    if (isExpoGo) return Alert.alert('Expo Go', 'OTA updates are not supported in Expo Go.');
+
+    setChecking(true);
+    try {
+      const result = await Updates.checkForUpdateAsync();
+      if (result.isAvailable) {
+        setUpdateAvailable(true);
+        setShowUpdateModal(true);
+      } else {
+        setUpdateAvailable(false);
+        Alert.alert('Up to Date', 'You are running the latest version.');
       }
-      const found = await UpdateManager.checkForUpdateManual();
-      if (!found) {
-        showToast("You're up to date.", 'success');
-      }
+    } catch (err: any) {
+      Alert.alert('Check Failed', err.message);
+    } finally {
+      setChecking(false);
     }
-  }, [updateState, isExpoGo, isOnline, showToast]);
+  }, [isExpoGo]);
 
-  const getButtonTitle = () => {
-    switch (updateState) {
-      case 'CHECKING':
-        return 'Checking...';
-      case 'DOWNLOADING':
-        return 'Downloading...';
-      case 'READY':
-        return 'Restart to Apply';
-      default:
-        return 'Check for Updates';
+  const applyUpdate = useCallback(async () => {
+    if (isExpoGo) return;
+    setChecking(true);
+    try {
+      await Updates.fetchUpdateAsync();
+      await Updates.reloadAsync();
+    } catch (err: any) {
+      Alert.alert('Update Failed', err.message);
+      const newCount = failureCount + 1;
+      setFailureCount(newCount);
+      AsyncStorage.setItem('UPDATE_FAIL_COUNT', String(newCount));
+    } finally {
+      setChecking(false);
+      setShowUpdateModal(false);
     }
+  }, [failureCount, isExpoGo]);
+
+  const clearRetryState = async () => {
+    await AsyncStorage.removeItem('UPDATE_FAIL_COUNT');
+    setFailureCount(0);
   };
 
-  const getStatusText = () => {
-    if (!isOnline) return 'You are offline.';
-    switch (updateState) {
-      case 'CHECKING':
-        return 'Looking for updates...';
-      case 'DOWNLOADING':
-        return 'Downloading new version...';
-      case 'READY':
-        return 'Update ready to install.';
-      case 'ERROR':
-        return 'Check failed. Try again.';
-      default:
-        return 'You are up to date.';
-    }
-  };
-
-  // (Legacy functions applyUpdate/checkForUpdates are removed in favor of handleUpdateAction)
-
+  // --- INFO DATA ---
   const updateId = Updates.updateId || 'Embedded';
-  const shortId = updateId === 'Embedded' ? updateId : updateId.substring(0, 8);
+  const shortId = updateId === 'Embedded' ? updateId : updateId.substring(0, 6);
 
   const copyUpdateId = () => {
     Clipboard.setString(updateId);
-    Alert.alert('Copied', 'Build ID copied to clipboard');
+    Alert.alert('Copied', 'Update ID copied to clipboard');
   };
 
   const handleShare = async () => {
-    try {
-      const link = await getLatestShareLink();
-      await Share.share({
-        title: 'DhanDiary',
-        message: `Check out DhanDiary! ${link}`,
-      });
-    } catch {
-      showToast('Unable to open sharing. Please try again.', 'error');
-    }
+    const link = await getLatestShareLink().catch(() => ELLOW_URL);
+    Share.share({
+      title: 'DhanDiary',
+      message: `Manage your finances smartly with DhanDiary! Download: ${link}`,
+    });
   };
 
   const infoGrid = useMemo(
     () => [
-      { label: 'Version', value: `v${APP_VERSION}` },
-      { label: 'Build', value: String(Constants.expoConfig?.android?.versionCode ?? '—') },
-      { label: 'Channel', value: BUILD_TYPE },
-      { label: 'Environment', value: __DEV__ ? 'Development' : 'Production', isBadge: true },
-      { label: 'Build ID', value: shortId, onPress: copyUpdateId, actionIcon: 'content-copy' },
+      { label: 'Version', value: pkg.version, icon: 'tag' },
+      { label: 'Channel', value: BUILD_TYPE, icon: 'layers' },
+      {
+        label: 'Env',
+        value: process.env.NODE_ENV === 'production' ? 'Prod' : 'Dev',
+        icon: 'code',
+      },
+      {
+        label: 'Build ID',
+        value: shortId,
+        icon: 'fingerprint',
+        onPress: copyUpdateId,
+      },
     ],
     [shortId]
   );
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
 
+      {/* HEADER */}
       <View
-        style={[
-          styles.headerContainer,
-          { paddingTop: insets.top, paddingHorizontal: isCompact ? 16 : 20 },
-        ]}
+        style={{ paddingTop: insets.top, paddingHorizontal: 20, backgroundColor: theme.background }}
       >
         <ScreenHeader
           title="About"
           subtitle="System status & info"
-          showScrollHint
-          scrollOffset={scrollOffset}
+          showScrollHint={false}
           useSafeAreaPadding={false}
         />
       </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={[
-          styles.scrollContent,
-          {
-            paddingBottom: insets.bottom + 40,
-            paddingHorizontal: isCompact ? 16 : 20,
-          },
-        ]}
-        onScroll={(e) => setScrollOffset(e.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={16}
+        overScrollMode="never"
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 80 }]}
       >
         <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
-          {/* 1. HERO CARD */}
-          <View style={[styles.heroCard, isCompact && styles.heroCardCompact]}>
-            <View style={[styles.heroContent, isVeryCompact && styles.heroContentStack]}>
-              <View style={styles.heroIconContainer}>
-                <Image
-                  source={require('../../assets/splash-icon.png')}
-                  style={styles.heroIcon}
-                  resizeMode="contain"
-                />
-              </View>
-              <View style={[styles.heroText, isVeryCompact && styles.heroTextStack]}>
+          {/* 1. HERO CARD (Original Design) */}
+          <View style={styles.heroCard}>
+            <View style={styles.heroContent}>
+              <Image
+                source={require('../../assets/splash-icon.png')}
+                style={styles.heroIcon}
+                resizeMode="contain"
+              />
+              <View style={styles.heroText}>
                 <Text style={styles.heroTitle}>DhanDiary</Text>
-                <Text style={styles.heroSubtitle}>Smart Finance Tracker</Text>
-                <SystemStatus />
+                <Text style={styles.heroSubtitle}>Smart Personal Finance</Text>
+
+                <View style={styles.activePill}>
+                  <View style={styles.activeDot} />
+                  <Text style={styles.activeText}>System Operational</Text>
+                </View>
               </View>
             </View>
 
             <View style={styles.heroDivider} />
 
-            <View style={[styles.heroFooter, isCompact && styles.heroFooterStack]}>
+            <View style={styles.heroFooter}>
               <Text style={styles.heroFooterText}>
-                Designed by <Text style={styles.heroBrand}>{BRAND_NAME}</Text>
+                Crafted by <Text style={styles.heroBrand}>{BRAND_NAME}</Text>
               </Text>
-              <View style={[styles.visitBtnRow, isCompact && styles.visitBtnRowWrap]}>
-                <TouchableOpacity
-                  style={[styles.visitBtn, isCompact && styles.visitBtnWrapItem]}
-                  onPress={() => Linking.openURL(ELLOW_URL)}
-                >
-                  <Text style={styles.visitText}>EllowDigital</Text>
-                  <MaterialIcon name="arrow-forward" size={14} color="#fff" />
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.visitBtn, isCompact && styles.visitBtnWrapItem]}
-                  onPress={() => Linking.openURL(APP_WEBSITE_URL)}
-                >
-                  <Text style={styles.visitText}>App Website</Text>
-                  <MaterialIcon name="arrow-forward" size={14} color="#fff" />
-                </TouchableOpacity>
-              </View>
+              <TouchableOpacity style={styles.visitBtn} onPress={() => Linking.openURL(ELLOW_URL)}>
+                <Text style={styles.visitText}>Visit Website</Text>
+                <MaterialIcon name="arrow-forward" size={14} color="rgba(255,255,255,0.9)" />
+              </TouchableOpacity>
             </View>
           </View>
 
-          {/* 2. SYSTEM INFO */}
+          {/* 2. SYSTEM INFO (NEW COMPACT / MINIMAL DESIGN) */}
           <Text style={styles.sectionHeader}>System Information</Text>
           <View style={styles.denseGrid}>
-            {isVeryCompact ? (
-              <>
-                <GridItem {...infoGrid[0]} borderBottom />
-                <GridItem {...infoGrid[1]} borderBottom />
-                <GridItem {...infoGrid[2]} borderBottom />
-                <GridItem {...infoGrid[3]} />
-              </>
-            ) : (
-              <>
-                <View style={styles.gridRow}>
-                  <GridItem {...infoGrid[0]} borderRight />
-                  <GridItem {...infoGrid[1]} />
-                </View>
-                <View style={styles.gridDivider} />
-                <View style={styles.gridRow}>
-                  <GridItem {...infoGrid[2]} borderRight />
-                  <GridItem {...infoGrid[3]} />
-                </View>
-              </>
-            )}
+            <View style={styles.gridRow}>
+              <GridItem item={infoGrid[0]} borderRight />
+              <GridItem item={infoGrid[1]} />
+            </View>
+            <View style={styles.gridDivider} />
+            <View style={styles.gridRow}>
+              <GridItem item={infoGrid[2]} borderRight />
+              <GridItem item={infoGrid[3]} />
+            </View>
           </View>
 
-          {/* 3. UPDATE CENTER */}
-          <Text style={styles.sectionHeader}>Update Center</Text>
+          {/* 3. UPDATES & ACTIONS (Original Design) */}
+          <Text style={styles.sectionHeader}>Updates & Support</Text>
+
           <View style={styles.actionCard}>
-            <View style={[styles.actionRow, isVeryCompact && styles.actionRowStack]}>
+            <View style={styles.actionRow}>
               <View
                 style={[
                   styles.iconBoxLarge,
                   {
-                    backgroundColor:
-                      updateState === 'READY' ? 'rgba(16, 185, 129, 0.1)' : theme.primarySoft,
+                    backgroundColor: updateAvailable
+                      ? 'rgba(16, 185, 129, 0.1)'
+                      : theme.primarySoft,
                   },
                 ]}
               >
                 <MaterialIcon
-                  name={updateState === 'READY' ? 'cloud-download' : 'system-update'}
+                  name={updateAvailable ? 'cloud-download' : 'system-update'}
                   size={24}
-                  color={updateState === 'READY' ? theme.accentGreen : theme.primary}
+                  color={updateAvailable ? theme.accentGreen : theme.primary}
                 />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardTitle}>App Version</Text>
-                <Text style={styles.cardDesc}>{getStatusText()}</Text>
+                <Text style={styles.cardDesc}>
+                  {updateAvailable
+                    ? 'New version available for install.'
+                    : 'You are on the latest version.'}
+                </Text>
               </View>
             </View>
 
             <Button
-              title={getButtonTitle()}
-              loading={updateState === 'CHECKING' || updateState === 'DOWNLOADING'}
-              onPress={handleUpdateAction}
+              title={
+                checking ? 'Checking...' : updateAvailable ? 'Update Now' : 'Check for Updates'
+              }
+              loading={checking}
+              onPress={updateAvailable ? applyUpdate : checkForUpdates}
               buttonStyle={[
                 styles.mainBtn,
-                updateState === 'READY' && { backgroundColor: theme.accentGreen },
+                updateAvailable && { backgroundColor: theme.accentGreen },
               ]}
               titleStyle={{ fontWeight: '600', fontSize: 14 }}
               icon={
-                updateState === 'IDLE' || updateState === 'ERROR' ? (
+                !checking && !updateAvailable ? (
                   <MaterialIcon name="refresh" size={16} color="white" style={{ marginRight: 8 }} />
                 ) : undefined
               }
             />
+
+            {failureCount > 0 && (
+              <TouchableOpacity style={styles.errorRow} onPress={clearRetryState}>
+                <MaterialIcon name="error-outline" size={16} color={theme.accentRed} />
+                <Text style={styles.errorText}>
+                  Update failed {failureCount} times. Tap to reset.
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
-          {/* 4. FOOTER BUTTONS */}
-          <View style={[styles.buttonRow, isCompact && styles.buttonRowStack]}>
-            <TouchableOpacity
-              style={[styles.halfBtn, isCompact && styles.halfBtnFull]}
-              onPress={handleShare}
-            >
+          {/* Support Buttons Row (Original Design) */}
+          <View style={styles.buttonRow}>
+            <TouchableOpacity style={styles.halfBtn} onPress={handleShare}>
               <MaterialIcon name="share" size={20} color={theme.primary} />
               <Text style={styles.halfBtnText}>Share App</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.halfBtn, isCompact && styles.halfBtnFull]}
-              onPress={() => Linking.openURL('mailto:ellowdigitalindia@gmail.com')}
+              style={styles.halfBtn}
+              onPress={() => Linking.openURL('mailto:support@ellow.digitial')}
             >
               <MaterialIcon name="mail-outline" size={20} color={theme.primary} />
               <Text style={styles.halfBtnText}>Contact Us</Text>
             </TouchableOpacity>
           </View>
 
+          {/* FOOTER */}
           <Text style={styles.copyright}>
-            © {new Date().getFullYear()} {BRAND_NAME}. All rights reserved.
+            © {new Date().getFullYear()} {BRAND_NAME}
           </Text>
         </Animated.View>
       </ScrollView>
+
+      {/* UPDATE MODAL */}
+      <Modal
+        visible={showUpdateModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowUpdateModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <View style={[styles.modalIcon, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
+              <MaterialIcon name="arrow-downward" size={32} color={theme.accentGreen} />
+            </View>
+            <Text style={styles.modalTitle}>Update Ready</Text>
+            <Text style={styles.modalText}>
+              A new version of DhanDiary is ready to install. This will only take a moment.
+            </Text>
+
+            <Button
+              title="Install Update"
+              onPress={applyUpdate}
+              buttonStyle={{
+                backgroundColor: theme.accentGreen,
+                borderRadius: 12,
+                paddingVertical: 12,
+              }}
+              containerStyle={{ width: '100%', marginBottom: 10 }}
+            />
+            <Button
+              title="Not Now"
+              type="clear"
+              onPress={() => setShowUpdateModal(false)}
+              titleStyle={{ color: theme.textSecondary }}
+            />
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
 
-// --- STYLES ---
+// --- SUB-COMPONENT FOR THE NEW SYSTEM INFO GRID ---
+const GridItem = ({ item, borderRight }: { item: any; borderRight?: boolean }) => (
+  <TouchableOpacity
+    style={[
+      styles.gridItem,
+      borderRight && { borderRightWidth: 1, borderRightColor: theme.border },
+    ]}
+    onPress={item.onPress}
+    activeOpacity={item.onPress ? 0.6 : 1}
+    disabled={!item.onPress}
+  >
+    <Text style={styles.gridLabel}>{item.label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <Text style={styles.gridValue}>{item.value}</Text>
+      {item.icon && <MaterialIcon name={item.icon} size={12} color={theme.textSecondary} />}
+    </View>
+  </TouchableOpacity>
+);
+
+export default AboutScreen;
+
+/* --- STYLES --- */
 const styles = StyleSheet.create({
-  mainContainer: { flex: 1, backgroundColor: theme.background },
-  headerContainer: { paddingHorizontal: 20, backgroundColor: theme.background },
-  scrollContent: { paddingHorizontal: 20, paddingTop: 10, flexGrow: 1 },
+  mainContainer: {
+    flex: 1,
+    backgroundColor: theme.background,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    flexGrow: 1,
+  },
   sectionHeader: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     color: theme.textSecondary,
-    marginBottom: 10,
-    marginTop: 24,
+    marginBottom: 12,
+    marginTop: 8,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-    marginLeft: 4,
   },
 
-  // Hero Card
+  /* HERO CARD (Original) */
   heroCard: {
     backgroundColor: theme.heroBg,
     borderRadius: 24,
     padding: 24,
-    marginBottom: 12,
+    marginBottom: 24,
     shadowColor: theme.primary,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
+    shadowOpacity: 0.2,
     shadowRadius: 16,
-    elevation: 10,
+    elevation: 8,
   },
-  heroCardCompact: {
-    padding: 18,
-    borderRadius: 20,
+  heroContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  heroContent: { flexDirection: 'row', alignItems: 'center' },
-  heroContentStack: { flexDirection: 'column', alignItems: 'flex-start' },
-  heroIconContainer: { padding: 4, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 20 },
-  heroIcon: { width: 56, height: 56 },
-  heroText: { marginLeft: 16, flex: 1, justifyContent: 'center' },
-  heroTextStack: { marginLeft: 0, marginTop: 12, width: '100%' },
-  heroTitle: { fontSize: 22, fontWeight: '800', color: '#fff', letterSpacing: -0.5 },
-  heroSubtitle: { fontSize: 13, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
-  heroDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginVertical: 20 },
-  heroFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  heroFooterStack: { flexDirection: 'column', alignItems: 'flex-start' },
-  heroFooterText: { color: 'rgba(255,255,255,0.5)', fontSize: 12, flexShrink: 1 },
-  heroBrand: { color: '#fff', fontWeight: '700' },
-
-  // Status Pill
+  heroIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  heroText: {
+    marginLeft: 16,
+    flex: 1,
+    justifyContent: 'center',
+  },
+  heroTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#fff',
+    letterSpacing: -0.5,
+  },
+  heroSubtitle: {
+    fontSize: 13,
+    color: 'rgba(255,255,255,0.6)',
+    marginTop: 2,
+  },
   activePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -539,12 +443,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 20,
-    marginTop: 10,
+    marginTop: 8,
     alignSelf: 'flex-start',
   },
-  pillPositive: { backgroundColor: 'rgba(16,185,129,0.08)' },
-  pillWarning: { backgroundColor: 'rgba(245,158,11,0.08)' },
-  pillNeutral: { backgroundColor: 'rgba(148,163,184,0.06)' },
   activeDot: {
     width: 6,
     height: 6,
@@ -552,66 +453,92 @@ const styles = StyleSheet.create({
     backgroundColor: theme.accentGreen,
     marginRight: 6,
   },
-  activeText: { color: theme.accentGreen, fontSize: 11, fontWeight: '700' },
-
-  // Visit Btn
-  visitBtnRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  activeText: {
+    color: theme.accentGreen,
+    fontSize: 11,
+    fontWeight: '700',
   },
-  visitBtnRowWrap: {
+  heroDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    marginVertical: 16,
+  },
+  heroFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     flexWrap: 'wrap',
-    marginTop: 10,
+    gap: 10,
+  },
+  heroFooterText: {
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: 12,
+  },
+  heroBrand: {
+    color: '#fff',
+    fontWeight: '700',
   },
   visitBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.1)',
-    paddingVertical: 8,
+    paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 100,
-    gap: 4,
-    maxWidth: '100%',
   },
-  visitBtnWrapItem: {
-    marginRight: 8,
-    marginTop: 8,
+  visitText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+    marginRight: 4,
   },
-  visitText: { color: '#fff', fontSize: 12, fontWeight: '600', flexShrink: 1 },
 
-  // Grid
+  /* NEW COMPACT GRID STYLES */
   denseGrid: {
     backgroundColor: theme.surface,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: theme.border,
     overflow: 'hidden',
+    marginBottom: 24,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 8,
     elevation: 2,
   },
-  gridRow: { flexDirection: 'row' },
-  gridDivider: { height: 1, backgroundColor: theme.border, width: '100%' },
-  gridItem: { flex: 1, padding: 16, alignItems: 'flex-start' },
+  gridRow: {
+    flexDirection: 'row',
+  },
+  gridDivider: {
+    height: 1,
+    backgroundColor: theme.border,
+    width: '100%',
+  },
+  gridItem: {
+    flex: 1,
+    padding: 16,
+    alignItems: 'flex-start',
+  },
   gridLabel: {
     fontSize: 11,
     color: theme.textSecondary,
     fontWeight: '700',
     textTransform: 'uppercase',
-    marginBottom: 6,
+    marginBottom: 4,
   },
-  gridValue: { fontSize: 14, color: theme.text, fontWeight: '700' },
-  badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
-  badgeText: { fontSize: 12, fontWeight: '700' },
+  gridValue: {
+    fontSize: 14,
+    color: theme.text,
+    fontWeight: '700',
+  },
 
-  // Action Card
+  /* ACTIONS & UPDATES (Original) */
   actionCard: {
     backgroundColor: theme.surface,
     borderRadius: 20,
     padding: 20,
+    marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -620,8 +547,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.border,
   },
-  actionRow: { flexDirection: 'row', gap: 16, marginBottom: 16 },
-  actionRowStack: { flexDirection: 'column', gap: 12 },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 16,
+    marginBottom: 16,
+  },
   iconBoxLarge: {
     width: 48,
     height: 48,
@@ -629,9 +559,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: theme.text, marginBottom: 4 },
-  cardDesc: { fontSize: 13, color: theme.textSecondary, lineHeight: 18 },
-  mainBtn: { backgroundColor: theme.primary, borderRadius: 14, paddingVertical: 12 },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: theme.text,
+    marginBottom: 4,
+  },
+  cardDesc: {
+    fontSize: 13,
+    color: theme.textSecondary,
+    lineHeight: 18,
+  },
+  mainBtn: {
+    backgroundColor: theme.primary,
+    borderRadius: 14,
+    paddingVertical: 12,
+  },
   errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -639,11 +582,18 @@ const styles = StyleSheet.create({
     marginTop: 12,
     gap: 6,
   },
-  errorText: { fontSize: 12, color: theme.accentRed, fontWeight: '500' },
+  errorText: {
+    fontSize: 12,
+    color: theme.accentRed,
+    fontWeight: '500',
+  },
 
-  // Footer Buttons
-  buttonRow: { flexDirection: 'row', gap: 12, marginTop: 24, marginBottom: 30 },
-  buttonRowStack: { flexDirection: 'column' },
+  /* SUPPORT BUTTONS (Original) */
+  buttonRow: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 30,
+  },
   halfBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -656,11 +606,11 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
     gap: 8,
   },
-  halfBtnFull: {
-    flex: 0,
-    width: '100%',
+  halfBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.text,
   },
-  halfBtnText: { fontSize: 14, fontWeight: '600', color: theme.text },
   copyright: {
     textAlign: 'center',
     fontSize: 12,
@@ -668,6 +618,40 @@ const styles = StyleSheet.create({
     opacity: 0.5,
     paddingBottom: 20,
   },
-});
 
-export default AboutScreen;
+  /* MODAL */
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalContent: {
+    backgroundColor: theme.surface,
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    elevation: 24,
+  },
+  modalIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: theme.text,
+    marginBottom: 8,
+  },
+  modalText: {
+    textAlign: 'center',
+    color: theme.textSecondary,
+    fontSize: 15,
+    lineHeight: 22,
+    marginBottom: 24,
+  },
+});

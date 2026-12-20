@@ -1,52 +1,49 @@
-/**
- * Expo dynamic config
- * Safe for:
- * - Local APK builds (Gradle)
- * - EAS builds
- * - Play Store production
- * - ensure my expo.dev also support 100% of these env vars
- */
-export default ({ config }) => {
-  // Older build environments may still define EXPO_ENABLE_NEON_CLIENT.
-  // Ignore it and always publish the disabled value below.
-  const extra = { ...config.extra };
-  for (const key of [
-    'NEON_URL',
-    'CLERK_SECRET',
-    'CLERK_SECRET_KEY',
-    'CLERK_DELETE_API_KEY',
-    'DELETE_API_KEY',
-  ]) {
-    delete extra[key];
+const dotenv = require('dotenv');
+const fs = require('fs');
+const path = require('path');
+
+// Load .env if present (suppress dotenv logs)
+if (fs.existsSync(path.resolve(process.cwd(), '.env'))) {
+  try {
+    dotenv.config({ path: path.resolve(process.cwd(), '.env'), quiet: true });
+  } catch (e) {
+    // Some dotenv variants may not accept `quiet`; fall back to standard config
+    try {
+      dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+    } catch (ee) {}
   }
+}
+
+// Defensive app config: sometimes the `config` argument may be undefined
+// when `expo config` is invoked in certain environments. In that case,
+// fall back to reading `app.json` so EAS/expo can still compute the config.
+module.exports = (ctx) => {
+  let baseConfig = null;
+  try {
+    if (ctx && ctx.config) baseConfig = ctx.config;
+  } catch (e) {
+    // ignore
+  }
+
+  if (!baseConfig) {
+    try {
+      // load app.json from project root
+      // app.json structure is { expo: { ... } }
+      // prefer the expo object as base
+
+      const appJson = require(path.resolve(process.cwd(), 'app.json'));
+      baseConfig = appJson && appJson.expo ? appJson.expo : appJson;
+    } catch (e) {
+      // fallback to empty object; expo will report errors if required fields missing
+      baseConfig = {};
+    }
+  }
+
   return {
-    ...config,
-
-    // Version and native build numbers are inherited from app.json.
-
-    // Required for Clerk + OAuth (no proxy)
-    scheme: 'dhandiary',
-
-    name: 'DhanDiary',
-    slug: 'dhandiary',
-
-    android: {
-      ...config.android,
-      package: 'com.ellowdigital.dhandiary',
-    },
-
+    ...baseConfig,
     extra: {
-      ...extra,
-
-      /**
-       * ✅ PUBLIC CLIENT VARIABLES
-       * Must be prefixed with EXPO_PUBLIC_
-       */
-      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? null,
-
-      // Direct database access in a mobile bundle is prohibited.
-      EXPO_ENABLE_NEON_CLIENT: '0',
-      NEON_URL: null,
+      ...(baseConfig.extra || {}),
+      NEON_URL: process.env.NEON_URL || (baseConfig.extra && baseConfig.extra.NEON_URL) || null,
     },
   };
 };

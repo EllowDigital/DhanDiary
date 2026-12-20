@@ -5,6 +5,7 @@ const path = require('path');
 const cwd = process.cwd();
 const candidates = [
   'node_modules/react-native-worklets/android/build/intermediates/prefab_package/release/prefab/README.txt',
+  'node_modules/react-native-worklets-core/android/build/intermediates/prefab_package/release/prefab/README.txt',
 ];
 
 candidates.forEach((rel) => {

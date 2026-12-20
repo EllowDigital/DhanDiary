@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getNeonHealth, type NeonHealthSnapshot } from '../api/neonClient';
+import { getNeonHealth, warmNeonConnection, type NeonHealthSnapshot } from '../api/neonClient';
 
 export type NeonStatusDescriptor = {
   label: string;
@@ -23,7 +23,9 @@ export const useNeonStatus = (refreshMs = 6000) => {
     };
 
     refresh();
-    if (!getNeonHealth().isConfigured) return;
+    warmNeonConnection()
+      .catch(() => {})
+      .finally(refresh);
     const interval = setInterval(refresh, refreshMs);
 
     return () => {

@@ -1,14 +1,6 @@
-import React, {
-  createContext,
-  useState,
-  useContext,
-  useCallback,
-  useMemo,
-  useRef,
-  useEffect,
-} from 'react';
-import { StyleSheet, Text, View, Pressable, Platform } from 'react-native';
-import Animated, { FadeInUp, FadeOutUp, Layout } from 'react-native-reanimated';
+import React, { createContext, useState, useContext, useCallback, useMemo, useRef } from 'react';
+import { StyleSheet, Text, View, Pressable } from 'react-native';
+import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -19,50 +11,40 @@ interface ToastOptions {
   message: string;
   type?: ToastType;
   duration?: number;
-  actionLabel?: string;
-  onAction?: (() => void) | null;
 }
 
 interface ToastContextType {
   showToast: (message: string, type?: ToastType, duration?: number) => void;
-  showActionToast: (
-    message: string,
-    actionLabel: string,
-    onAction: () => void,
-    type?: ToastType,
-    duration?: number
-  ) => void;
   hideToast: () => void;
 }
 
 // --- Context ---
 const ToastContext = createContext<ToastContextType>({
   showToast: () => {},
-  showActionToast: () => {},
   hideToast: () => {},
 });
 
 export const useToast = () => useContext(ToastContext);
 
 // --- Configuration ---
-const TOAST_THEME = {
+const TOAST_CONFIG = {
   success: {
-    bg: '#064E3B', // Dark Green
-    text: '#ECFDF5', // Light Green Text
-    iconColor: '#34D399',
-    icon: 'check-circle' as const,
+    bg: '#DEF7EC',
+    text: '#03543F',
+    iconColor: '#0E9F6E',
+    icon: 'check-decagram',
   },
   error: {
-    bg: '#7F1D1D', // Dark Red
-    text: '#FEF2F2',
-    iconColor: '#F87171',
-    icon: 'alert-circle' as const,
+    bg: '#FDE8E8',
+    text: '#9B1C1C',
+    iconColor: '#F05252',
+    icon: 'alert-octagon',
   },
   info: {
-    bg: '#1E3A8A', // Dark Blue
-    text: '#EFF6FF',
-    iconColor: '#60A5FA',
-    icon: 'information' as const,
+    bg: '#E1EFFE',
+    text: '#1E429F',
+    iconColor: '#3F83F8',
+    icon: 'information',
   },
 };
 
@@ -73,27 +55,13 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hideToast = useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
     setToast(null);
   }, []);
 
-  const showToast = useCallback((message: string, type: ToastType = 'info', duration = 4000) => {
+  const showToast = useCallback((message: string, type: ToastType = 'info', duration = 3000) => {
     if (timerRef.current) clearTimeout(timerRef.current);
 
-    // Suppress Neon/internal DB messages from being shown to end-users in production
-    try {
-      const lower = String(message || '').toLowerCase();
-      if (!(typeof __DEV__ !== 'undefined' && __DEV__)) {
-        if (lower.includes('neon') || lower.includes('neondb') || lower.includes('neondberror')) {
-          return; // don't surface implementation details to users
-        }
-      }
-    } catch (e) {}
-
-    setToast({ message, type, duration, actionLabel: undefined, onAction: null });
+    setToast({ message, type, duration });
 
     timerRef.current = setTimeout(() => {
       setToast(null);
@@ -101,32 +69,9 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
     }, duration);
   }, []);
 
-  const showActionToast = useCallback(
-    (
-      message: string,
-      actionLabel: string,
-      onAction: () => void,
-      type: ToastType = 'info',
-      duration = 6000
-    ) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+  const contextValue = useMemo(() => ({ showToast, hideToast }), [showToast, hideToast]);
 
-      setToast({ message, type, duration, actionLabel, onAction });
-
-      timerRef.current = setTimeout(() => {
-        setToast(null);
-        timerRef.current = null;
-      }, duration);
-    },
-    []
-  );
-
-  const contextValue = useMemo(
-    () => ({ showToast, showActionToast, hideToast }),
-    [showToast, showActionToast, hideToast]
-  );
-
-  const config = toast ? TOAST_THEME[toast.type || 'info'] : TOAST_THEME.info;
+  const config = toast ? TOAST_CONFIG[toast.type || 'info'] : TOAST_CONFIG.info;
 
   return (
     <ToastContext.Provider value={contextValue}>
@@ -134,47 +79,27 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
 
       {toast && (
         <Animated.View
-          entering={FadeInUp.springify().damping(16).mass(0.8).stiffness(150)}
-          exiting={FadeOutUp.duration(200)}
-          layout={Layout.springify()}
-          style={[
-            styles.container,
-            { top: insets.top + (Platform.OS === 'android' ? 10 : 0) }, // Adjust for status bar
-          ]}
-          pointerEvents="box-none" // Allow touches to pass through the container area
+          entering={FadeInDown.springify().damping(15)}
+          exiting={FadeOutUp}
+          style={[styles.container, { top: insets.top + 10 }]}
         >
           <View style={[styles.card, { backgroundColor: config.bg }]}>
             <MaterialCommunityIcons
-              name={config.icon}
-              size={22}
+              name={config.icon as any}
+              size={24}
               color={config.iconColor}
               style={styles.icon}
             />
 
             <Text style={[styles.text, { color: config.text }]}>{toast.message}</Text>
 
-            {toast.actionLabel && toast.onAction && (
-              <Pressable
-                onPress={() => {
-                  try {
-                    toast.onAction?.();
-                  } finally {
-                    hideToast();
-                  }
-                }}
-                hitSlop={10}
-                style={({ pressed }) => [styles.actionBtn, { opacity: pressed ? 0.8 : 1 }]}
-              >
-                <Text style={[styles.actionText, { color: config.text }]}>{toast.actionLabel}</Text>
-              </Pressable>
-            )}
-
-            <Pressable
-              onPress={hideToast}
-              hitSlop={12}
-              style={({ pressed }) => [{ opacity: pressed ? 0.5 : 0.8 }, styles.closeBtn]}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={config.text} />
+            <Pressable onPress={hideToast} hitSlop={10}>
+              <MaterialCommunityIcons
+                name="close"
+                size={20}
+                color={config.text}
+                style={{ opacity: 0.5 }}
+              />
             </Pressable>
           </View>
         </Animated.View>
@@ -187,34 +112,32 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 0,
+    right: 0,
     zIndex: 9999,
-    alignItems: 'center',
+    alignItems: 'center', // Centers the card horizontally
     justifyContent: 'center',
   },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 30, // "Pill" shape
+    paddingHorizontal: 20,
+    borderRadius: 50, // Increased radius for "Floating Pill" look
 
-    // Modern Shadow
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 12,
-    elevation: 8,
-
-    // Layout constraints
-    maxWidth: 600, // Tablet friendly
-    width: 'auto',
+    // Auto width logic
     alignSelf: 'center',
+    minWidth: '40%',
+    maxWidth: '90%', // Prevents it from touching edges on small screens
 
-    // Glassmorphism-lite border
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 6,
+
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
+    borderColor: 'rgba(0,0,0,0.02)',
   },
   icon: {
     marginRight: 10,
@@ -222,25 +145,7 @@ const styles = StyleSheet.create({
   text: {
     fontSize: 14,
     fontWeight: '600',
-    marginRight: 12,
-    flexShrink: 1,
-    letterSpacing: 0.3,
-  },
-  closeBtn: {
-    padding: 2,
-    marginLeft: 4,
-  },
-  actionBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.25)',
-    marginRight: 6,
-  },
-  actionText: {
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.4,
+    marginRight: 10,
+    flexShrink: 1, // Ensures text wraps if it hits maxWidth
   },
 });

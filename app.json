@@ -3,65 +3,45 @@
     "owner": "ellowdigital",
     "name": "DhanDiary",
     "slug": "dhandiary",
-    "scheme": "dhandiary",
-    "version": "2.5.5",
+    "version": "1.2.2",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
+    "jsEngine": "hermes",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
     "ios": {
-      "bundleIdentifier": "com.ellowdigital.dhandiary",
-      "buildNumber": "255",
       "supportsTablet": true,
-      "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "Allow DhanDiary to access your photo library to update your profile picture."
-      }
+      "buildNumber": "122"
     },
     "android": {
       "package": "com.ellowdigital.dhandiary",
-      "versionCode": 255,
+      "versionCode": 122,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
-      },
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "category": ["BROWSABLE", "DEFAULT"],
-          "data": [
-            {
-              "scheme": "dhandiary"
-            }
-          ]
-        }
-      ]
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      [
-        "expo-splash-screen",
-        {
-          "image": "./assets/splash-icon.png",
-          "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
-        }
-      ],
-      "expo-sqlite",
       "expo-updates",
-      "expo-web-browser",
+      "expo-sqlite",
       "expo-font",
-      [
-        "expo-local-authentication",
-        {
-          "faceIDPermission": "Allow DhanDiary to use Face ID to secure your data."
-        }
-      ],
-      "expo-image-picker",
       [
         "expo-build-properties",
         {
           "android": {
+            "enableHermes": true,
+            "ndk": {
+              "debugSymbolLevel": "NONE"
+            },
+            "abiFilters": ["arm64-v8a"],
             "minSdkVersion": 24
           }
         }
@@ -69,7 +49,7 @@
     ],
     "updates": {
       "enabled": true,
-      "checkAutomatically": "NEVER",
+      "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 0,
       "url": "https://u.expo.dev/77c33e0a-8d3a-4f5b-afcf-72967c9af0bf"
     },

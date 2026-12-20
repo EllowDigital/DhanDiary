@@ -87,7 +87,7 @@ const LoadingSpinner: React.FC<Props> = ({
 const styles = StyleSheet.create({
   // Overlay Styles
   backdrop: {
-    ...StyleSheet.absoluteFill,
+    ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 9999,

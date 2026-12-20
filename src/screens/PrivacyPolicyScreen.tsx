@@ -7,22 +7,20 @@ import {
   Linking,
   TouchableOpacity,
   Alert,
-  useWindowDimensions,
-  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@rneui/themed';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { MaterialCommunityIcons } from '@expo/vector-icons'; // Assuming you use Expo or have vector-icons installed
 import ScreenHeader from '../components/ScreenHeader';
 import { colors, spacing } from '../utils/design';
 
-// --- CONFIGURATION ---
+// Configuration
 const COMPANY_NAME = 'EllowDigital';
 const SUPPORT_EMAIL_PRIMARY = 'ellowdigitalindia@gmail.com';
 const SUPPORT_EMAIL_SECONDARY = 'sarwanyadav6174@gmail.com';
-const LAST_UPDATED = 'December 14, 2025';
+const LAST_UPDATED = 'December 12, 2025';
 
-// --- TYPES ---
+// Data Model
 interface SectionData {
   id: string;
   icon: keyof typeof MaterialCommunityIcons.glyphMap;
@@ -30,7 +28,7 @@ interface SectionData {
   body: string;
 }
 
-const SECTIONS: SectionData[] = [
+const sections: SectionData[] = [
   {
     id: 'collect',
     icon: 'database-arrow-down-outline',
@@ -53,7 +51,7 @@ const SECTIONS: SectionData[] = [
     id: 'analytics',
     icon: 'chart-box-outline',
     title: 'Analytics & Third Parties',
-    body: 'We use basic diagnostics to understand crashes. These services receive minimal technical metadata (device model, OS version) and never your financial entries.',
+    body: 'We use basic diagnostics (Expo/React Native libraries) to understand crashes. These services receive minimal technical metadata (device model, OS version) and never your financial entries.',
   },
   {
     id: 'controls',
@@ -63,68 +61,48 @@ const SECTIONS: SectionData[] = [
   },
 ];
 
-// --- SUB-COMPONENTS ---
-
-const PolicyCard = ({ item }: { item: SectionData }) => (
-  <View style={styles.card}>
-    <View style={styles.cardHeader}>
-      <View style={styles.iconContainer}>
-        <MaterialCommunityIcons name={item.icon} size={20} color={colors.primary || '#2563EB'} />
-      </View>
-      <Text style={styles.cardTitle}>{item.title}</Text>
+// Reusable Section Component
+const PolicySection = ({ item }: { item: SectionData }) => (
+  <View style={styles.sectionContainer}>
+    <View style={styles.sectionHeader}>
+      <MaterialCommunityIcons
+        name={item.icon}
+        size={20}
+        color={colors.primary || '#007AFF'} // Fallback if primary color isn't in your utils
+        style={styles.sectionIcon}
+      />
+      <Text style={styles.sectionTitle}>{item.title}</Text>
     </View>
-    <Text style={styles.cardBody}>{item.body}</Text>
+    <Text style={styles.sectionBody}>{item.body}</Text>
   </View>
 );
 
 const PrivacyPolicyScreen = () => {
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
-  const contentMaxWidth = 700;
+  const handleEmailPress = async () => {
+    const url = `mailto:${SUPPORT_EMAIL_PRIMARY}`;
+    const supported = await Linking.canOpenURL(url);
 
-  const handleEmailPress = async (email: string) => {
-    const url = `mailto:${email}`;
-    try {
-      const supported = await Linking.canOpenURL(url);
-      if (supported) await Linking.openURL(url);
-      else Alert.alert('Error', 'Could not open email client.');
-    } catch (err) {
-      console.warn(err);
+    if (supported) {
+      await Linking.openURL(url);
+    } else {
+      Alert.alert('Error', 'Could not open email client.');
     }
   };
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" />
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
-        {/* Header constrained to content width */}
-        <View
-          style={{
-            width: '100%',
-            maxWidth: contentMaxWidth,
-            alignSelf: 'center',
-            paddingHorizontal: isTablet ? 0 : 16,
-          }}
-        >
-          <ScreenHeader
-            title="Privacy Policy"
-            subtitle="Data Protection & Rights"
-            showScrollHint={false}
-            useSafeAreaPadding={false}
-          />
-        </View>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <SafeAreaView style={styles.safeArea}>
+        <ScreenHeader
+          title="Privacy Policy"
+          subtitle="How DhanDiary protects your data"
+          showScrollHint={false}
+          useSafeAreaPadding={false}
+        />
 
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            {
-              paddingHorizontal: isTablet ? 0 : 16,
-              width: '100%',
-              maxWidth: contentMaxWidth,
-              alignSelf: 'center',
-            },
-          ]}
+          contentContainerStyle={styles.contentContainer}
           showsVerticalScrollIndicator={false}
         >
           {/* Introduction */}
@@ -135,56 +113,31 @@ const PrivacyPolicyScreen = () => {
           </Text>
 
           {/* Policy Sections */}
-          {SECTIONS.map((section) => (
-            <PolicyCard key={section.id} item={section} />
+          {sections.map((section) => (
+            <PolicySection key={section.id} item={section} />
           ))}
 
-          {/* Contact Section */}
-          <View style={[styles.card, styles.contactCard]}>
-            <View style={styles.cardHeader}>
-              <View style={[styles.iconContainer, styles.contactIconBg]}>
-                <MaterialCommunityIcons name="email-outline" size={20} color="#0284c7" />
-              </View>
-              <Text style={styles.cardTitle}>Contact Us</Text>
+          {/* Contact Section (Special Styling) */}
+          <View style={[styles.sectionContainer, styles.contactSection]}>
+            <View style={styles.sectionHeader}>
+              <MaterialCommunityIcons name="email-outline" size={20} color={colors.text} />
+              <Text style={styles.sectionTitle}>Contact Us</Text>
             </View>
-
-            <Text style={styles.cardBody}>
+            <Text style={styles.sectionBody}>
               Questions or privacy requests? We aim to respond within 3 business days.
             </Text>
 
-            <View style={styles.contactLinks}>
-              <TouchableOpacity
-                onPress={() => handleEmailPress(SUPPORT_EMAIL_PRIMARY)}
-                activeOpacity={0.7}
-                style={styles.emailButton}
-              >
-                <MaterialCommunityIcons
-                  name="email-fast-outline"
-                  size={18}
-                  color={colors.primary || '#2563EB'}
-                />
-                <Text style={styles.emailLink}>{SUPPORT_EMAIL_PRIMARY}</Text>
-              </TouchableOpacity>
+            <TouchableOpacity onPress={handleEmailPress} activeOpacity={0.7}>
+              <Text style={styles.emailLink}>{SUPPORT_EMAIL_PRIMARY}</Text>
+            </TouchableOpacity>
 
-              <TouchableOpacity
-                onPress={() => handleEmailPress(SUPPORT_EMAIL_SECONDARY)}
-                activeOpacity={0.7}
-                style={styles.emailButton}
-              >
-                <MaterialCommunityIcons
-                  name="shield-account-outline"
-                  size={18}
-                  color={colors.muted || '#64748B'}
-                />
-                <Text style={styles.secondaryEmail}>Alt: {SUPPORT_EMAIL_SECONDARY}</Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={styles.secondaryEmail}>Alternative: {SUPPORT_EMAIL_SECONDARY}</Text>
           </View>
 
           {/* Footer */}
           <View style={styles.footer}>
             <Text style={styles.footerText}>Last updated: {LAST_UPDATED}</Text>
-            <Text style={styles.footerSubText}>Updates will be posted here.</Text>
+            <Text style={styles.footerSubText}>Future updates will be shared inside the app.</Text>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -197,7 +150,7 @@ export default PrivacyPolicyScreen;
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.background || '#F8FAFC',
+    backgroundColor: colors.background,
   },
   safeArea: {
     flex: 1,
@@ -205,111 +158,91 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  scrollContent: {
-    paddingBottom: 60,
-    paddingTop: 10,
+  contentContainer: {
+    paddingHorizontal: spacing(2.5),
+    paddingTop: spacing(2),
+    paddingBottom: spacing(6), // Extra padding at bottom for scroll feel
+    gap: spacing(2),
   },
   leadText: {
     fontSize: 15,
     lineHeight: 24,
-    color: colors.text || '#1E293B',
-    marginBottom: spacing(3),
-    opacity: 0.9,
+    color: colors.subtleText || '#666',
+    marginBottom: spacing(1),
   },
   bold: {
     fontWeight: '700',
-    color: colors.primary || '#2563EB',
+    color: colors.text,
   },
-
-  // Card Styles
-  card: {
-    backgroundColor: '#FFFFFF',
+  // Section Card Styling
+  sectionContainer: {
+    backgroundColor: colors.card || '#FFFFFF',
     borderRadius: 16,
-    padding: spacing(2.5),
-    marginBottom: spacing(2),
+    padding: spacing(2),
     borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.05)',
-    // Shadow
+    borderColor: colors.border || '#E5E5E5',
+    // iOS Shadow
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
+    shadowOpacity: 0.03,
     shadowRadius: 8,
+    // Android Shadow
     elevation: 2,
   },
-  cardHeader: {
+  sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: spacing(1.5),
+    marginBottom: spacing(1),
     gap: spacing(1.5),
   },
-  iconContainer: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: '#F0FDF4', // Light green default
-    alignItems: 'center',
-    justifyContent: 'center',
+  sectionIcon: {
+    opacity: 0.9,
   },
-  cardTitle: {
+  sectionTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: colors.text || '#1E293B',
-    flex: 1,
+    color: colors.text,
+    letterSpacing: 0.3,
   },
-  cardBody: {
+  sectionBody: {
     fontSize: 14,
     lineHeight: 22,
-    color: colors.muted || '#64748B',
+    color: colors.muted || '#555',
   },
-
   // Contact Specifics
-  contactCard: {
-    backgroundColor: '#F8FAFC',
-    borderColor: '#E2E8F0',
-    marginTop: 8,
-  },
-  contactIconBg: {
-    backgroundColor: '#E0F2FE', // Light Sky Blue
-  },
-  contactLinks: {
-    marginTop: spacing(2),
-    gap: 12,
-  },
-  emailButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 4,
+  contactSection: {
+    backgroundColor:
+      colors.background === '#000' || colors.background === '#121212' ? '#1E1E1E' : '#F8F9FA', // Slight contrast for contact
+    borderColor: colors.border,
   },
   emailLink: {
     fontSize: 15,
     fontWeight: '600',
-    color: colors.primary || '#2563EB',
-  },
-  secondaryEmail: {
-    fontSize: 14,
-    color: colors.muted || '#64748B',
+    color: colors.primary || '#007AFF',
+    marginTop: spacing(1.5),
     textDecorationLine: 'underline',
   },
-
+  secondaryEmail: {
+    fontSize: 13,
+    color: colors.muted || '#888',
+    marginTop: 4,
+  },
   // Footer
   footer: {
     marginTop: spacing(2),
     alignItems: 'center',
-    marginBottom: spacing(4),
+    paddingHorizontal: spacing(4),
   },
   footerText: {
     fontSize: 13,
     fontWeight: '600',
-    color: colors.muted || '#94A3B8',
+    color: colors.subtleText || '#999',
     textAlign: 'center',
-    opacity: 0.8,
   },
   footerSubText: {
     fontSize: 12,
-    color: colors.muted || '#94A3B8',
+    color: colors.muted || '#AAA',
     textAlign: 'center',
     marginTop: 4,
-    opacity: 0.6,
   },
 });

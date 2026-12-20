@@ -6,7 +6,7 @@ import {
   StyleProp,
   ViewStyle,
   Text,
-  Image,
+  Platform,
 } from 'react-native';
 import { useNavigation, NavigationProp } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,9 +17,18 @@ import Animated, {
   useAnimatedStyle,
   withTiming,
 } from 'react-native-reanimated';
-import { colors as themeColors } from '../utils/design';
 
-// --- TYPES ---
+// --- Design Tokens ---
+const colors = {
+  background: '#f3f4f6',
+  text: '#1F2937', // Darker, sharper text
+  subtext: '#6B7280',
+  card: '#ffffff', // Very light gray for button backgrounds
+  primary: '#6C63FF',
+  shadow: '#000000',
+};
+const spacing = (val: number) => val * 4;
+
 export type ScreenHeaderProps = {
   title: string;
   subtitle?: string;
@@ -30,13 +39,8 @@ export type ScreenHeaderProps = {
   onDismissScrollHint?: () => void;
   style?: StyleProp<ViewStyle>;
   useSafeAreaPadding?: boolean;
-  density?: 'default' | 'compact';
-  showAppIcon?: boolean;
-  hideLeftAction?: boolean;
-  backAction?: () => void; // Optional override
 };
 
-// --- COMPONENT ---
 const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   title,
   subtitle,
@@ -47,28 +51,21 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   onDismissScrollHint,
   style,
   useSafeAreaPadding = true,
-  density = 'default',
-  showAppIcon = false,
-  hideLeftAction = false,
-  backAction,
 }) => {
   const navigation = useNavigation<NavigationProp<any>>();
   const insets = useSafeAreaInsets();
-
-  // Determine navigation state safely
-  const canGoBack = navigation.canGoBack?.() ?? false;
+  const canGoBack = navigation.canGoBack();
 
   const [hintVisible, setHintVisible] = useState(showScrollHint);
 
-  // --- HANDLERS ---
   const handleNav = () => {
-    if (backAction) return backAction();
-    if (canGoBack) return navigation.goBack();
-
-    // Drawer fallback logic
-    const nav: any = navigation;
-    if (nav.openDrawer) return nav.openDrawer();
-    if (nav.toggleDrawer) return nav.toggleDrawer();
+    if (canGoBack) {
+      navigation.goBack();
+    } else {
+      const nav: any = navigation;
+      if (nav.openDrawer) nav.openDrawer();
+      else if (nav.toggleDrawer) nav.toggleDrawer();
+    }
   };
 
   const handleDismissHint = () => {
@@ -76,114 +73,75 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({
     onDismissScrollHint?.();
   };
 
-  // Sync prop changes
   useEffect(() => {
     setHintVisible(showScrollHint);
   }, [showScrollHint]);
 
-  // Auto-dismiss on scroll
   useEffect(() => {
     if (hintVisible && scrollOffset > scrollHintThreshold) {
-      handleDismissHint();
+      setHintVisible(false);
+      onDismissScrollHint?.();
     }
   }, [scrollOffset, hintVisible, scrollHintThreshold]);
 
-  // --- ANIMATIONS ---
-  // Lift effect on scroll: Background opacity + Shadow ONLY (No Border Line)
-  const isScrolled = scrollOffset > 10;
+  // --- Animation: Lift on Scroll (No Borders) ---
   const headerAnimatedStyle = useAnimatedStyle(() => {
+    const isScrolled = scrollOffset > 10;
     return {
-      backgroundColor: themeColors.background || '#F8FAFC',
-      // Removed borderBottomWidth/Color to fix the "black line" issue
-      // Elevation / Shadow only appears when scrolled for depth
-      shadowOpacity: withTiming(isScrolled ? 0.08 : 0, { duration: 160 }),
-      elevation: withTiming(isScrolled ? 4 : 0, { duration: 160 }),
-      // Optional: Add a very subtle border radius at bottom when scrolled if you want a "floating" feel
-      // borderBottomLeftRadius: withTiming(isScrolled ? 16 : 0, { duration: 160 }),
-      // borderBottomRightRadius: withTiming(isScrolled ? 16 : 0, { duration: 160 }),
+      backgroundColor: colors.background,
+      // Instead of a border, we fade in a soft shadow
+      shadowOpacity: withTiming(isScrolled ? 0.05 : 0, { duration: 300 }),
+      elevation: withTiming(isScrolled ? 4 : 0, { duration: 300 }),
     };
   });
 
-  const baseTopPad = density === 'compact' ? 6 : 12;
-  const baseBottomPad = density === 'compact' ? 8 : 12;
-  const topPadding = (useSafeAreaPadding ? insets.top : 0) + baseTopPad;
+  const topPadding = (useSafeAreaPadding ? insets.top : 0) + spacing(2);
 
   return (
     <Animated.View
-      style={[
-        styles.wrapper,
-        { paddingTop: topPadding, paddingBottom: baseBottomPad },
-        headerAnimatedStyle,
-        style,
-      ]}
+      style={[styles.wrapper, { paddingTop: topPadding }, headerAnimatedStyle, style]}
       accessibilityRole="header"
     >
-      <View style={styles.contentRow}>
-        {/* LEFT ACTION AREA */}
-        <View style={styles.leftContainer}>
-          {!hideLeftAction ? (
-            <TouchableOpacity
-              style={styles.iconButton}
-              onPress={handleNav}
-              activeOpacity={0.6}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              accessibilityLabel={canGoBack ? 'Go Back' : 'Open Menu'}
-              accessibilityRole="button"
-            >
-              <MaterialIcons
-                name={canGoBack ? 'arrow-back' : 'menu'}
-                size={22}
-                color={themeColors.text}
-              />
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.iconPlaceholder} /> // Spacer
+      <View style={styles.row}>
+        {/* Left Action Button (Soft Background, No Border) */}
+        <TouchableOpacity
+          style={styles.iconButton}
+          onPress={handleNav}
+          activeOpacity={0.7}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        >
+          <MaterialIcons
+            name={canGoBack ? 'arrow-back-ios-new' : 'menu'}
+            size={20}
+            color={colors.text}
+          />
+        </TouchableOpacity>
+
+        {/* Title */}
+        <View style={styles.titleWrap}>
+          <Text style={styles.title} numberOfLines={1}>
+            {title}
+          </Text>
+          {subtitle && (
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {subtitle}
+            </Text>
           )}
         </View>
 
-        {/* TITLE AREA */}
-        <View style={styles.titleContainer}>
-          <View style={styles.titleRow}>
-            {showAppIcon && (
-              <View style={styles.appIconContainer}>
-                {/* Safe require for asset */}
-                <Image
-                  source={require('../../assets/splash-icon.png')}
-                  style={styles.appIcon}
-                  resizeMode="contain"
-                />
-              </View>
-            )}
-
-            <View style={styles.textStack}>
-              <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
-                {title}
-              </Text>
-              {subtitle ? (
-                <Text style={styles.subtitle} numberOfLines={1} ellipsizeMode="tail">
-                  {subtitle}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        </View>
-
-        {/* RIGHT ACTION AREA */}
-        <View style={styles.rightContainer}>
-          {rightSlot || <View style={styles.iconPlaceholder} />}
-        </View>
+        {/* Right Slot */}
+        <View style={styles.rightContainer}>{rightSlot || <View style={{ width: 40 }} />}</View>
       </View>
 
-      {/* SCROLL HINT (Floating Pill) */}
+      {/* Scroll Hint (Floating Pill) */}
       {hintVisible && (
         <Animated.View
-          entering={FadeInUp.duration(500).springify().damping(12)}
+          entering={FadeInUp.duration(400).springify()}
           exiting={FadeOutUp.duration(300)}
-          style={styles.hintWrapper}
-          pointerEvents="box-none"
+          style={styles.hintContainer}
         >
-          <TouchableOpacity onPress={handleDismissHint} style={styles.hintPill} activeOpacity={0.9}>
-            <MaterialIcons name="keyboard-arrow-down" size={16} color={themeColors.primary} />
+          <TouchableOpacity onPress={handleDismissHint} style={styles.hintPill} activeOpacity={0.8}>
+            <MaterialIcons name="keyboard-arrow-down" size={16} color={colors.primary} />
             <Text style={styles.hintText}>Scroll for more</Text>
           </TouchableOpacity>
         </Animated.View>
@@ -192,119 +150,81 @@ const ScreenHeader: React.FC<ScreenHeaderProps> = ({
   );
 };
 
-// --- STYLES ---
 const styles = StyleSheet.create({
   wrapper: {
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    zIndex: 100, // Ensure header sits above scroll content
-    // Default shadow props (controlled by animated style)
-    shadowColor: '#000',
+    paddingHorizontal: spacing(4),
+    paddingBottom: spacing(3),
+    zIndex: 10,
+    // Default Shadow Config (hidden by opacity in animation)
+    shadowColor: colors.shadow,
     shadowOffset: { width: 0, height: 4 },
     shadowRadius: 12,
-    shadowOpacity: 0,
-    elevation: 0,
-    backgroundColor: themeColors.background,
   },
-  contentRow: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 44, // Standard touch target height
-  },
-
-  // Left Area
-  leftContainer: {
-    minWidth: 40,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
   },
   iconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 14, // Modern squircle-ish
-    backgroundColor: themeColors.card || '#FFFFFF',
+    width: 42,
+    height: 42,
+    borderRadius: 14, // Slightly rounder squircle
+    backgroundColor: colors.card, // Soft light gray background
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.03)', // Subtle border
+    // No border here
   },
-  iconPlaceholder: {
-    width: 44,
-    height: 44,
-  },
-
-  // Title Area
-  titleContainer: {
+  titleWrap: {
     flex: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: spacing(3),
     justifyContent: 'center',
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center', // Center align title if desired, remove if left-align preferred
-  },
-  textStack: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center', // Center align text stack
-  },
-  appIconContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    marginRight: 8,
-    overflow: 'hidden',
-    backgroundColor: 'transparent',
-  },
-  appIcon: {
-    width: '100%',
-    height: '100%',
   },
   title: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: themeColors.text || '#1E293B',
-    letterSpacing: -0.3,
-    textAlign: 'center',
+    fontSize: 20, // Slightly larger
+    fontWeight: '800', // Bold modern font
+    color: colors.text,
+    letterSpacing: -0.5,
   },
   subtitle: {
+    marginTop: 2,
+    color: colors.subtext,
     fontSize: 13,
     fontWeight: '500',
-    color: themeColors.subtleText || '#64748B',
-    marginTop: 1,
-    textAlign: 'center',
   },
-
-  // Right Area
   rightContainer: {
-    minWidth: 40,
+    minWidth: 42,
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
 
-  // Hint Pill
-  hintWrapper: {
+  // --- Hint Styles ---
+  hintContainer: {
     position: 'absolute',
-    bottom: -24, // Hang off the bottom edge
+    bottom: -20,
     left: 0,
     right: 0,
     alignItems: 'center',
-    zIndex: -1, // Behind main header interaction layer
+    zIndex: -1,
   },
   hintPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: themeColors.card || '#FFFFFF',
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 20,
+    backgroundColor: colors.background,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 30, // Full capsule
+
+    // Soft Floating Shadow (Instead of border)
+    shadowColor: colors.shadow,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
   },
   hintText: {
     fontSize: 11,
+    color: colors.subtext,
     fontWeight: '700',
-    color: themeColors.subtleText || '#94A3B8',
     marginLeft: 6,
     textTransform: 'uppercase',
     letterSpacing: 0.5,

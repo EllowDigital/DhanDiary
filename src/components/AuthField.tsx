@@ -22,7 +22,7 @@ export type AuthFieldProps = TextInputProps & {
 /**
  * Shared text input used on auth screens so touch targets stay large and consistent.
  */
-const AuthField = forwardRef<React.ComponentRef<typeof TextInput>, AuthFieldProps>(
+const AuthField = forwardRef<TextInput, AuthFieldProps>(
   ({ icon, error, rightAccessory, containerStyle, inputStyle, ...rest }, ref) => {
     return (
       <View style={[styles.wrapper, containerStyle]}>
@@ -47,16 +47,15 @@ export default AuthField;
 const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
-    marginTop: spacing(1),
+    marginTop: spacing(1.5),
   },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surfaceMuted,
-    borderRadius: 12,
+    borderRadius: 14,
     paddingHorizontal: spacing(1.5),
-    paddingVertical: 12,
-    minHeight: 52,
+    paddingVertical: spacing(1.25),
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -70,8 +69,6 @@ const styles = StyleSheet.create({
     marginLeft: spacing(1),
     flexDirection: 'row',
     alignItems: 'center',
-    height: '100%',
-    justifyContent: 'center',
   },
   error: {
     marginTop: spacing(0.5),

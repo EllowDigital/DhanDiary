@@ -1,101 +1,97 @@
-import React, { useEffect } from 'react';
-import { View, StyleSheet, Pressable, Text, useWindowDimensions } from 'react-native';
-import { createBottomTabNavigator, BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  StyleSheet,
+  LayoutChangeEvent,
+  Platform,
+  Pressable,
+  Text,
+  Dimensions,
+} from 'react-native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   useAnimatedStyle,
   withSpring,
   withTiming,
   useSharedValue,
-  interpolate,
-  useDerivedValue,
 } from 'react-native-reanimated';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-// --- Placeholder Screens (Ensure these match your actual file structure) ---
+// --- Placeholder Screens ---
 import HomeScreen from '../screens/HomeScreen';
 import HistoryScreen from '../screens/HistoryScreen';
 import MoreScreen from '../screens/MoreScreen';
 
-// --- Design System ---
+// --- Design Tokens ---
 const colors = {
-  primary: '#2563EB', // Brand Blue (Matches Drawer)
-  background: '#F8FAFC',
-  card: '#FFFFFF',
-  text: '#1E293B',
-  muted: '#94A3B8',
-  activePill: '#EFF6FF', // Light Blue Tint
-  shadow: '#000000',
-  border: '#E2E8F0',
+  primary: '#000000',
+  background: '#f7f8fa',
+  card: '#ffffff',
+  text: '#1A1A1A',
+  muted: '#9CA3AF',
+  border: '#E5E7EB',
+  shadow: '#000',
+  activeBackground: '#EEF2FF',
 };
 
-const TAB_HEIGHT = 64; // Compact height
+const TAB_HEIGHT = 60; // Height of the icon area
 const ICON_SIZE = 24;
-const SPRING_CONFIG = { damping: 15, stiffness: 100 };
 
 const Tab = createBottomTabNavigator();
 
 // --- Components ---
 
-/**
- * Individual Tab Button Component
- */
 const TabButton = ({
   isFocused,
   label,
   iconName,
   onPress,
+  onLayout,
 }: {
   isFocused: boolean;
   label: string;
-  iconName: keyof typeof MaterialCommunityIcons.glyphMap;
+  iconName: any;
   onPress: () => void;
+  onLayout: (e: LayoutChangeEvent) => void;
 }) => {
   const scale = useSharedValue(1);
+  const opacity = useSharedValue(isFocused ? 1 : 0.6);
 
-  // Derived value for focus animation (0 to 1)
-  const focusValue = useDerivedValue(() => {
-    return withTiming(isFocused ? 1 : 0, { duration: 200 });
+  useEffect(() => {
+    opacity.value = withTiming(isFocused ? 1 : 0.6, { duration: 200 });
   }, [isFocused]);
 
   const handlePressIn = () => {
-    scale.value = withSpring(0.95);
+    scale.value = withSpring(0.9, { duration: 100 });
   };
 
   const handlePressOut = () => {
-    scale.value = withSpring(1);
+    scale.value = withSpring(1, { duration: 100 });
     onPress();
   };
 
-  // Icon Animation: Bounce + Color Transition logic (handled via props mostly)
   const animatedIconStyle = useAnimatedStyle(() => {
     return {
-      transform: [
-        { scale: scale.value },
-        // Slight vertical nudge when active
-        { translateY: interpolate(focusValue.value, [0, 1], [0, -2]) },
-      ],
+      transform: [{ scale: scale.value }],
+      opacity: opacity.value,
     };
   });
 
-  // Label Animation: Fade In + Slide Up
   const animatedLabelStyle = useAnimatedStyle(() => {
     return {
-      opacity: focusValue.value,
-      transform: [
-        { translateY: interpolate(focusValue.value, [0, 1], [4, 0]) },
-        { scale: interpolate(focusValue.value, [0, 1], [0.9, 1]) },
-      ],
+      opacity: withTiming(isFocused ? 1 : 0, { duration: 200 }),
+      transform: [{ translateY: withTiming(isFocused ? 0 : 5, { duration: 200 }) }],
+      height: isFocused ? 'auto' : 0,
     };
   });
 
   return (
     <Pressable
+      onLayout={onLayout}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       style={styles.tabItem}
-      accessibilityRole="button"
-      accessibilityState={isFocused ? { selected: true } : {}}
     >
       <Animated.View style={[styles.iconContainer, animatedIconStyle]}>
         <MaterialCommunityIcons
@@ -114,83 +110,96 @@ const TabButton = ({
   );
 };
 
-/**
- * Custom Tab Bar Background & Logic
- */
-const CustomTabBar = ({ state, descriptors, navigation }: BottomTabBarProps) => {
+const CustomTabBar = ({ state, descriptors, navigation }: any) => {
   const insets = useSafeAreaInsets();
-  const { width: screenWidth } = useWindowDimensions();
+  const [layout, setLayout] = useState({ width: 0, height: 0 });
 
-  const tabWidth = screenWidth / state.routes.length;
+  const tabWidth = layout.width / state.routes.length;
   const translateX = useSharedValue(0);
 
-  // Sync indicator position
   useEffect(() => {
-    translateX.value = withSpring(state.index * tabWidth, SPRING_CONFIG);
+    if (tabWidth > 0) {
+      translateX.value = withSpring(state.index * tabWidth, {
+        damping: 15,
+        stiffness: 120,
+      });
+    }
   }, [state.index, tabWidth]);
 
   const animatedIndicatorStyle = useAnimatedStyle(() => {
     return {
       transform: [{ translateX: translateX.value }],
-      width: tabWidth,
+      width: tabWidth - 20, // Padding inside the active area
     };
   });
 
+  const onTabbarLayout = (e: LayoutChangeEvent) => {
+    setLayout({
+      width: e.nativeEvent.layout.width,
+      height: e.nativeEvent.layout.height,
+    });
+  };
+
   return (
-    <View style={styles.tabBarWrapper}>
-      <View
-        style={[
-          styles.tabBarContainer,
-          {
-            paddingBottom: insets.bottom,
-            height: TAB_HEIGHT + insets.bottom,
-          },
-        ]}
-      >
-        {/* Animated Background Pill */}
-        <Animated.View style={[styles.activeBackgroundContainer, animatedIndicatorStyle]}>
-          <View style={styles.activePill} />
-        </Animated.View>
+    <View
+      style={[
+        styles.tabBarContainer,
+        {
+          // We add the bottom inset here so the white background extends to the bottom edge
+          paddingBottom: insets.bottom,
+          // Calculate height to include safe area
+          height: TAB_HEIGHT + insets.bottom,
+        },
+      ]}
+    >
+      {/* This internal View holds the actual tab items and animation.
+        It sits at the top of the container.
+      */}
+      <View style={styles.tabBarContent} onLayout={onTabbarLayout}>
+        {tabWidth > 0 && (
+          <Animated.View
+            style={[
+              styles.activeBackground,
+              animatedIndicatorStyle,
+              { left: 10 }, // Center alignment correction
+            ]}
+          />
+        )}
 
-        {/* Tab Buttons Row */}
-        <View style={styles.tabBarContent}>
-          {state.routes.map((route, index) => {
-            const { options } = descriptors[route.key];
-            const isFocused = state.index === index;
+        {state.routes.map((route: any, index: number) => {
+          const { options } = descriptors[route.key];
+          const isFocused = state.index === index;
 
-            const onPress = () => {
-              const event = navigation.emit({
-                type: 'tabPress',
-                target: route.key,
-                canPreventDefault: true,
-              });
+          const onPress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
 
-              if (!isFocused && !event.defaultPrevented) {
-                navigation.navigate(route.name);
-              }
-            };
-
-            // Icon Logic (Filled vs Outline)
-            let iconName: keyof typeof MaterialCommunityIcons.glyphMap = 'circle';
-            if (route.name === 'Home') {
-              iconName = isFocused ? 'home' : 'home-outline';
-            } else if (route.name === 'History') {
-              iconName = isFocused ? 'clock' : 'clock-outline';
-            } else if (route.name === 'More') {
-              iconName = 'dots-horizontal'; // Menu icon
+            if (!isFocused && !event.defaultPrevented) {
+              navigation.navigate(route.name);
             }
+          };
 
-            return (
-              <TabButton
-                key={route.key}
-                isFocused={isFocused}
-                label={options.tabBarLabel?.toString() || route.name}
-                iconName={iconName}
-                onPress={onPress}
-              />
-            );
-          })}
-        </View>
+          let iconName = 'circle';
+          if (route.name === 'Dashboard')
+            iconName = isFocused ? 'view-dashboard' : 'view-dashboard-outline';
+          if (route.name === 'History') iconName = 'history';
+          if (route.name === 'More')
+            iconName = isFocused ? 'dots-horizontal-circle' : 'dots-horizontal';
+
+          return (
+            <TabButton
+              key={route.key}
+              isFocused={isFocused}
+              label={options.tabBarLabel || route.name}
+              iconName={iconName}
+              onPress={onPress}
+              onLayout={(e) => {}}
+            />
+          );
+        })}
       </View>
     </View>
   );
@@ -205,15 +214,10 @@ const BottomTabNavigator = () => {
         tabBar={(props) => <CustomTabBar {...props} />}
         screenOptions={{
           headerShown: false,
-          tabBarHideOnKeyboard: true, // Hide on keyboard open
         }}
       >
-        <Tab.Screen name="Home" component={HomeScreen} options={{ tabBarLabel: 'Home' }} />
-        <Tab.Screen
-          name="History"
-          component={HistoryScreen}
-          options={{ tabBarLabel: 'Activity' }}
-        />
+        <Tab.Screen name="Dashboard" component={HomeScreen} options={{ tabBarLabel: 'Home' }} />
+        <Tab.Screen name="History" component={HistoryScreen} options={{ tabBarLabel: 'History' }} />
         <Tab.Screen name="More" component={MoreScreen} options={{ tabBarLabel: 'Menu' }} />
       </Tab.Navigator>
     </View>
@@ -229,65 +233,60 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
-  tabBarWrapper: {
+  tabBarContainer: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    elevation: 0, // Remove default Android shadow to use custom one
-    zIndex: 100,
-  },
-  tabBarContainer: {
     backgroundColor: colors.card,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
 
-    // Smooth Shadow
+    // --- CURVED TOP CORNERS ---
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+
+    // Shadow
     shadowColor: colors.shadow,
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.05,
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.08,
     shadowRadius: 10,
-    elevation: 10,
+    elevation: 10, // Android Shadow
 
+    // Border for definition
     borderTopWidth: 1,
-    borderTopColor: colors.border,
-    justifyContent: 'flex-start',
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: 'rgba(0,0,0,0.05)',
+
+    justifyContent: 'flex-start', // Align content to top
   },
   tabBarContent: {
     flexDirection: 'row',
-    height: TAB_HEIGHT,
+    width: '100%',
+    height: TAB_HEIGHT, // Height of the interactive area
+    alignItems: 'center',
+    justifyContent: 'space-around',
   },
   tabItem: {
     flex: 1,
+    height: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    height: '100%',
     zIndex: 2,
   },
   iconContainer: {
-    marginBottom: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
   label: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 10,
+    fontWeight: '700',
     marginTop: 2,
   },
-  // Animated Pill Container
-  activeBackgroundContainer: {
+  activeBackground: {
     position: 'absolute',
-    top: 0,
-    height: TAB_HEIGHT,
+    height: TAB_HEIGHT - 16, // Smaller than full height
+    backgroundColor: colors.activeBackground,
+    borderRadius: 20, // Fully rounded pill
     zIndex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  activePill: {
-    width: 50,
-    height: 50,
-    backgroundColor: colors.activePill,
-    borderRadius: 25,
-    marginBottom: 10, // Center it visually relative to icon
   },
 });

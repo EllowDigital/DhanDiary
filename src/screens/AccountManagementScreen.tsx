@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
   StyleSheet,
@@ -8,61 +8,43 @@ import {
   Text,
   Platform,
   Animated,
+  Easing,
   KeyboardAvoidingView,
   StatusBar,
   Keyboard,
+  UIManager,
   LayoutAnimation,
-  Switch,
-  ActivityIndicator,
-  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Input, Button } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import { useAuth, useUser } from '@clerk/expo';
-import { useNavigation } from '@react-navigation/native';
-import * as LocalAuthentication from 'expo-local-authentication';
-import * as ImagePicker from 'expo-image-picker';
-import * as FileSystem from 'expo-file-system/legacy';
-import NetInfo from '@react-native-community/netinfo';
 
-import { getSession } from '../db/session';
-import { subscribeSession } from '../utils/sessionEvents';
-import { getBiometricEnabled, setBiometricEnabled } from '../utils/biometricSettings';
+// Logic Imports
+import { updateProfile, changePassword, deleteAccount } from '../services/auth';
+import { saveSession } from '../db/session';
+import { retry } from '../utils/retry';
+import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
-import { colors } from '../utils/design';
+import { useNavigation } from '@react-navigation/native';
+import { colors, spacing } from '../utils/design';
 import ScreenHeader from '../components/ScreenHeader';
-import { deleteAccount } from '../services/auth';
-import UserAvatar from '../components/UserAvatar';
-import { enableLegacyLayoutAnimations } from '../utils/layoutAnimation';
-import { isNetOnline } from '../utils/netState';
 
-import { getNeonHealth, checkNeonConnection } from '../api/neonClient';
-
-enableLegacyLayoutAnimations();
-
-// --- TYPES ---
-interface CardItem {
-  id: string;
-  title: string;
-  description: string;
-  icon: keyof typeof MaterialIcon.glyphMap;
-  bgColor: string;
-  iconColor: string;
+// Enable LayoutAnimation for Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
 // --- SUB-COMPONENT: CUSTOM INPUT ---
+// Defined outside to prevent focus loss on re-render
 const CustomInput = ({ containerStyle, ...props }: any) => (
   <Input
     {...props}
-    autoCapitalize="none"
     containerStyle={[styles.inputContainer, containerStyle]}
     inputContainerStyle={styles.inputField}
     inputStyle={styles.inputText}
     labelStyle={styles.inputLabel}
-    placeholderTextColor={colors.muted || '#94A3B8'}
+    placeholderTextColor={colors.muted}
     selectionColor={colors.primary}
-    renderErrorMessage={false}
   />
 );
 
@@ -72,24 +54,32 @@ const ExpandableCard = ({
   isExpanded,
   onToggle,
   children,
+  index,
 }: {
-  item: CardItem;
+  item: any;
   isExpanded: boolean;
   onToggle: () => void;
   children: React.ReactNode;
+  index: number;
 }) => {
-  // We use Animated for the arrow rotation, but LayoutAnimation for height (smoother)
-  const rotateAnim = useRef(new Animated.Value(0)).current;
+  const animatedController = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    Animated.timing(rotateAnim, {
+    Animated.timing(animatedController, {
       toValue: isExpanded ? 1 : 0,
-      duration: 250,
-      useNativeDriver: true,
+      duration: 300,
+      useNativeDriver: false, // Height/Layout needs false
+      easing: Easing.bezier(0.4, 0.0, 0.2, 1),
     }).start();
-  }, [isExpanded, rotateAnim]);
+  }, [isExpanded]);
 
-  const arrowRotation = rotateAnim.interpolate({
+  // Interpolate height or use max-height
+  const bodyHeight = animatedController.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 500], // Large enough to fit content
+  });
+
+  const arrowRotation = animatedController.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '180deg'],
   });
@@ -107,40 +97,37 @@ const ExpandableCard = ({
           <MaterialIcon name={item.icon} size={22} color={item.iconColor} />
         </View>
         <View style={styles.headerTextContainer}>
-          <Text
-            style={[
-              styles.cardTitle,
-              item.id === 'delete' && { color: (colors as any).accentRed || '#EF4444' },
-            ]}
-          >
+          <Text style={[styles.cardTitle, item.id === 'delete' && { color: colors.accentRed }]}>
             {item.title}
           </Text>
           <Text style={styles.cardDesc}>{item.description}</Text>
         </View>
         <Animated.View style={{ transform: [{ rotate: arrowRotation }] }}>
-          <MaterialIcon name="keyboard-arrow-down" size={24} color={colors.muted || '#64748B'} />
+          <MaterialIcon name="keyboard-arrow-down" size={24} color={colors.muted} />
         </Animated.View>
       </TouchableOpacity>
 
-      {isExpanded && <View style={styles.cardBody}>{children}</View>}
+      <Animated.View
+        style={{ maxHeight: bodyHeight, overflow: 'hidden', opacity: animatedController }}
+      >
+        <View style={styles.cardBody}>{children}</View>
+      </Animated.View>
     </View>
   );
 };
 
-// --- MAIN SCREEN ---
 const AccountManagementScreen = () => {
-  const { user, isLoaded } = useUser();
-  const [fallbackSession, setFallbackSession] = useState<any>(null);
+  const { user } = useAuth();
   const navigation = useNavigation<any>();
   const { showToast } = useToast();
-  const [isOnline, setIsOnline] = useState<boolean | null>(null);
-  const [isServiceAvailable, setIsServiceAvailable] = useState<boolean>(true);
 
-  // State
-  const [activeCard, setActiveCard] = useState<string | null>(null);
-  const [isLoadingBiometrics, setIsLoadingBiometrics] = useState(true);
+  const [activeCard, setActiveCard] = useState<string | null>('username'); // Default open first card
 
-  // Password Form State
+  // --- FORM STATE ---
+  const [username, setUsername] = useState(user?.name || '');
+  const [email, setEmail] = useState(user?.email || '');
+
+  // Password State
   const [curPass, setCurPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
@@ -148,454 +135,109 @@ const AccountManagementScreen = () => {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
-  // Biometric State
-  const [biometricsEnabled, setBiometricsEnabled] = useState(false);
-  const [hasBiometricHardware, setHasBiometricHardware] = useState(false);
-  const [biometricType, setBiometricType] = useState<string>('Biometrics');
-
   // Loaders
+  const [savingUsername, setSavingUsername] = useState(false);
+  const [savingEmail, setSavingEmail] = useState(false);
   const [savingPasswordState, setSavingPasswordState] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
-  const [isUpdatingPhoto, setIsUpdatingPhoto] = useState(false);
 
   // Animation for Entrance
   const fadeAnim = useRef(new Animated.Value(0)).current;
-
-  // Has Password check (Clerk specific)
-  const hasPassword = user?.passwordEnabled;
-
   useEffect(() => {
-    // Entrance Animation
     Animated.timing(fadeAnim, {
       toValue: 1,
       duration: 600,
       useNativeDriver: true,
     }).start();
-
-    checkBiometrics();
   }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    NetInfo.fetch()
-      .then((s) => {
-        if (!mounted) return;
-        setIsOnline(isNetOnline(s));
-      })
-      .catch(() => {
-        if (!mounted) return;
-        setIsOnline(null);
-      });
-
-    const unsub = NetInfo.addEventListener((s) => {
-      if (!mounted) return;
-      const online = isNetOnline(s);
-      setIsOnline(online);
-      if (online) {
-        checkNeonConnection().then((healthy) => {
-          if (mounted) setIsServiceAvailable(healthy);
-        });
-      }
-    });
-
-    return () => {
-      mounted = false;
-      try {
-        unsub();
-      } catch (e) {}
-    };
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      try {
-        const s = await getSession();
-        if (mounted) setFallbackSession(s);
-      } catch (e) {}
-    };
-    load();
-    const unsub = subscribeSession((s) => {
-      if (mounted) setFallbackSession(s);
-    });
-    return () => {
-      mounted = false;
-      try {
-        unsub();
-      } catch (e) {}
-    };
-  }, []);
-
-  const checkBiometrics = async () => {
-    try {
-      const hasHw = await LocalAuthentication.hasHardwareAsync();
-      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-
-      setHasBiometricHardware(hasHw && isEnrolled);
-
-      if (hasHw && isEnrolled) {
-        // Determine type (FaceID vs TouchID) for better UI text
-        const types = await LocalAuthentication.supportedAuthenticationTypesAsync();
-        if (types.includes(LocalAuthentication.AuthenticationType.FACIAL_RECOGNITION)) {
-          setBiometricType('Face ID');
-        } else if (types.includes(LocalAuthentication.AuthenticationType.FINGERPRINT)) {
-          setBiometricType('Fingerprint');
-        }
-
-        // Always key by the internal session UUID used elsewhere in the app (App.tsx biometric gate).
-        // `fallbackSession` may not be loaded yet on first render, so read fresh from storage.
-        const sess = await getSession();
-        const uid = sess?.id ? String(sess.id) : null;
-        if (uid) {
-          const enabled = await getBiometricEnabled(uid);
-          setBiometricsEnabled(enabled);
-        } else {
-          setBiometricsEnabled(false);
-        }
-      }
-    } catch (e) {
-      console.log('Biometric check error', e);
-    } finally {
-      setIsLoadingBiometrics(false);
-    }
-  };
-
-  // Re-check once we have a local session available (fixes “enabled resets after restart”).
-  useEffect(() => {
-    if (!fallbackSession?.id) return;
-    void checkBiometrics();
-  }, [fallbackSession?.id]);
-
-  const toggleBiometrics = async (val: boolean) => {
-    try {
-      const hasHw = await LocalAuthentication.hasHardwareAsync();
-      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
-      if (val && (!hasHw || !isEnrolled)) {
-        showToast(`Please set up ${biometricType} in your device settings first.`, 'error');
-        return;
-      }
-
-      if (val) {
-        // If turning ON, verify identity first
-        const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: `Enable ${biometricType}`,
-          fallbackLabel: 'Use Passcode',
-          disableDeviceFallback: false,
-        });
-        if (!result.success) return;
-      }
-
-      // Persist by internal session UUID so App.tsx biometric lock can enforce it.
-      const sess = await getSession();
-      const uid = sess?.id ? String(sess.id) : null;
-      if (!uid) {
-        showToast('Please wait a moment and try again.', 'error');
-        return;
-      }
-
-      await setBiometricEnabled(uid, val);
-      setBiometricsEnabled(val);
-      showToast(val ? `${biometricType} Enabled` : `${biometricType} Disabled`);
-    } catch (e) {
-      const msg = (e instanceof Error ? e.message : String(e ?? '')).trim();
-      showToast(
-        msg ? `Failed to update security settings: ${msg}` : 'Failed to update security settings',
-        'error'
-      );
-    }
-  };
 
   const toggleCard = (id: string) => {
-    // Configure LayoutAnimation for smooth expand/collapse
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setActiveCard((prev) => (prev === id ? null : id));
     if (activeCard !== id) Keyboard.dismiss();
   };
 
-  const ensureOnline = (actionLabel: string) => {
-    if (isOnline === false) {
-      showToast(`${actionLabel} requires an internet connection.`, 'error');
-      return false;
-    }
-    if (isOnline === null) {
-      showToast('Checking connection. Please try again in a moment.', 'info');
-      return false;
-    }
-    return true;
-  };
-
-  const refreshConnectivity = async () => {
+  // --- HANDLERS ---
+  const handleSaveUsername = useCallback(async () => {
+    if (!username.trim()) return Alert.alert('Validation', 'Name cannot be empty');
+    setSavingUsername(true);
     try {
-      const s = await NetInfo.fetch();
-      const onlineNow = isNetOnline(s);
-      setIsOnline(onlineNow);
-      showToast(onlineNow ? 'Back online' : 'Still offline', onlineNow ? 'success' : 'error');
-    } catch (e) {
-      showToast('Unable to check connection right now.', 'error');
-    }
-  };
-
-  const handleChangeProfilePhoto = async () => {
-    if (isUpdatingPhoto) return;
-    if (!user) {
-      showToast('Please sign in to update your profile photo.', 'error');
-      return;
-    }
-
-    if (isOnline === false) {
-      showToast('You must be online to change your profile photo.', 'error');
-      return;
-    }
-    if (isOnline === null) {
-      showToast('Checking connection...', 'info');
-      // Optimistically proceed or block? Better to block to avoid crash.
-      return;
-    }
-
-    try {
-      setIsUpdatingPhoto(true);
-
-      const pickerOptions: ImagePicker.ImagePickerOptions = {
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.7, // Reduce quality to keep payload size manageable
-        mediaTypes: ['images'],
-        base64: true, // Request base64 directly from picker if supported, but we'll read file to be safe
-      };
-
-      const result = await ImagePicker.launchImageLibraryAsync(pickerOptions);
-
-      if (result.canceled) return;
-
-      const asset = result.assets?.[0];
-      if (!asset?.uri) throw new Error('No image selected');
-
-      // Use FileSystem to reliably read the file, avoiding fetch-blob issues
-      // Clerk supports base64 data URIs for setProfileImage
-      const base64Content = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: 'base64',
-      });
-
-      const mimeType = asset.mimeType || 'image/jpeg';
-      const filePayload = `data:${mimeType};base64,${base64Content}`;
-
-      // Validate payload size roughly (allocating huge strings can crash, but <1MB is fine)
-      console.log(`[Profile] Preparing upload. Mime: ${mimeType}, Length: ${base64Content.length}`);
-
-      await user.setProfileImage({ file: filePayload });
-
-      // Force reload user to update UI
-      await user.reload();
-
-      // Invalidate the cache to force new image load if we had one
-      // (This might require more complex Image cache clearing, but reload() updates the user object url)
-
-      showToast('Profile photo updated', 'success');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unexpected error';
-      console.error('Profile update error:', err);
-      showToast(`Failed to update profile photo: ${msg}`, 'error');
+      await retry(() => updateProfile({ name: username }), 3, 250);
+      showToast('Name updated successfully');
+      toggleCard(''); // Close card
+    } catch (err: any) {
+      Alert.alert('Error', err?.message);
     } finally {
-      setIsUpdatingPhoto(false);
+      setSavingUsername(false);
     }
-  };
+  }, [username]);
 
-  const handlePasswordSave = async () => {
-    if (!ensureOnline('Updating your password')) return;
-    if (!newPass || !confirmPass)
-      return Alert.alert('Missing Fields', 'Please fill in the new password fields.');
+  const handleSaveEmail = useCallback(async () => {
+    setSavingEmail(true);
+    try {
+      // Sync session logic if needed
+      if (user && (user as any).id) {
+        await saveSession((user as any).id, user?.name || '', email || '');
+      }
+      await retry(() => updateProfile({ email }), 3, 250);
+      showToast('Email updated successfully');
+      toggleCard('');
+    } catch (err: any) {
+      Alert.alert('Error', err?.message);
+    } finally {
+      setSavingEmail(false);
+    }
+  }, [email, user]);
+
+  const handlePasswordSave = useCallback(async () => {
+    if (!curPass || !newPass || !confirmPass)
+      return Alert.alert('Missing Fields', 'All fields required');
     if (newPass !== confirmPass) return Alert.alert('Mismatch', 'New passwords do not match');
     if (newPass.length < 8) return Alert.alert('Weak Password', 'Minimum 8 characters required');
-    if (hasPassword && !curPass)
-      return Alert.alert('Missing Field', 'Current password is required.');
-
-    if (!user) return;
 
     setSavingPasswordState(true);
     try {
-      if (hasPassword) {
-        await user.updatePassword({
-          currentPassword: curPass,
-          newPassword: newPass,
-        });
-        showToast('Password changed successfully');
-      } else {
-        await user.updatePassword({
-          newPassword: newPass,
-        });
-        showToast('Password set successfully!');
-      }
-
-      // Reset form
+      await retry(() => changePassword(curPass, newPass), 3, 300);
+      showToast('Password changed successfully');
       setCurPass('');
       setNewPass('');
       setConfirmPass('');
-      toggleCard(''); // Close card
+      toggleCard('');
     } catch (err: any) {
-      Alert.alert('Error', err.errors ? err.errors[0]?.message : err.message);
+      Alert.alert('Error', err?.message || 'Update failed');
     } finally {
       setSavingPasswordState(false);
     }
-  };
+  }, [curPass, newPass, confirmPass]);
 
-  const handleDelete = async () => {
-    if (!ensureOnline('Deleting your account')) return;
-    Alert.alert(
-      'Delete Account?',
-      'This action is irreversible. All your data will be permanently wiped.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete Forever',
-          style: 'destructive',
-          onPress: async () => {
-            if (!user) return;
-            setDeletingAccount(true);
-            try {
-              console.info('[Account] deletion initiated', { userId: (user as any)?.id || null });
-              const deletionResult = await deleteAccount({
-                clerkUserId: (user as any)?.id,
-                clerkUser: user,
-                strict: true,
-              });
-              console.info('[Account] deletion completed', deletionResult || {});
-
-              showToast('Account deleted', 'success');
-              // Navigate via root navigation so nested stacks are targeted reliably
-              try {
-                const { resetRoot } = await import('../utils/rootNavigation');
-                resetRoot({
-                  index: 0,
-                  routes: [
-                    {
-                      name: 'Auth',
-                      state: { routes: [{ name: 'AccountDeleted' }] },
-                    },
-                  ],
-                });
-              } catch (navErr) {
-                console.warn('[Account] root reset failed', navErr);
-                try {
-                  navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
-                } catch (e) {
-                  console.warn('[Account] fallback navigation.reset failed', e);
-                }
-              }
-            } catch (err: any) {
-              // Catch-all: surface message but still attempt to navigate to Auth so app isn't left in broken state
-              console.warn('[Account] unexpected error during delete flow', err);
-              Alert.alert(
-                'Delete failed',
-                err?.message ||
-                  'We could not delete your account from the cloud. Please check your internet connection and try again.'
-              );
-            } finally {
-              setDeletingAccount(false);
-            }
-          },
+  const handleDelete = useCallback(async () => {
+    Alert.alert('Delete Account?', 'This is permanent. All your data will be wiped.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete Forever',
+        style: 'destructive',
+        onPress: async () => {
+          setDeletingAccount(true);
+          try {
+            await retry(() => deleteAccount(), 3, 500);
+            showToast('Account deleted');
+            navigation.replace('Auth');
+          } catch (err: any) {
+            Alert.alert('Error', err?.message);
+          } finally {
+            setDeletingAccount(false);
+          }
         },
-      ]
-    );
-  };
+      },
+    ]);
+  }, []);
 
-  if (isOnline === false) {
-    return (
-      <View style={styles.mainContainer}>
-        <StatusBar barStyle="dark-content" />
-        <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
-          <ScreenHeader
-            title="Account"
-            subtitle="Offline"
-            showScrollHint={false}
-            useSafeAreaPadding={false}
-          />
-
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={styles.offlineCard}>
-              <View style={styles.offlineIconCircle}>
-                <MaterialIcon name="wifi-off" size={28} color="#B91C1C" />
-              </View>
-              <Text style={styles.offlineTitle}>You are offline</Text>
-              <Text style={styles.offlineDesc}>
-                Account management (password, profile, deletion) requires an internet connection.
-              </Text>
-
-              <TouchableOpacity
-                activeOpacity={0.8}
-                style={styles.offlineBackBtn}
-                onPress={() => {
-                  try {
-                    navigation.goBack();
-                  } catch (e) {}
-                }}
-              >
-                <MaterialIcon name="arrow-back" size={18} color={colors.text || '#1E293B'} />
-                <Text style={styles.offlineBackText}>Go back</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.8}
-                style={styles.offlineRetryBtn}
-                onPress={refreshConnectivity}
-              >
-                <MaterialIcon name="refresh" size={18} color="#FFFFFF" />
-                <Text style={styles.offlineRetryText}>Try again</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Allow local app security settings even while offline */}
-            {!isLoadingBiometrics && hasBiometricHardware && (
-              <ExpandableCard
-                item={{
-                  id: 'app_security',
-                  title: 'App Security',
-                  description: `Secure using ${biometricType}`,
-                  icon: 'fingerprint',
-                  bgColor: '#EFF6FF',
-                  iconColor: colors.primary || '#3B82F6',
-                }}
-                isExpanded={activeCard === 'app_security'}
-                onToggle={() => toggleCard('app_security')}
-              >
-                <View style={styles.switchRow}>
-                  <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={styles.switchLabel}>Enable {biometricType}</Text>
-                    <Text style={styles.switchDesc}>
-                      Require {biometricType} authentication to open the app.
-                    </Text>
-                  </View>
-                  <Switch
-                    value={biometricsEnabled}
-                    onValueChange={toggleBiometrics}
-                    trackColor={{ false: '#E2E8F0', true: colors.primary || '#3B82F6' }}
-                    thumbColor={'#fff'}
-                  />
-                </View>
-              </ExpandableCard>
-            )}
-
-            <View style={{ height: 100 }} />
-          </ScrollView>
-        </SafeAreaView>
-      </View>
-    );
-  }
-
-  if (!isLoaded) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
+  const userInitial = user?.name?.trim().charAt(0).toUpperCase() || 'U';
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" />
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+      <SafeAreaView style={styles.safeArea}>
         <ScreenHeader
           title="Account"
           subtitle="Profile & Security"
@@ -613,162 +255,112 @@ const AccountManagementScreen = () => {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {isOnline === null && (
-              <View style={styles.connectionBanner}>
-                <MaterialIcon name="wifi" size={16} color={colors.primary || '#3B82F6'} />
-                <Text style={styles.connectionBannerText}>Checking connection…</Text>
-                <TouchableOpacity onPress={refreshConnectivity} style={styles.connectionBannerBtn}>
-                  <Text style={styles.connectionBannerBtnText}>Retry</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-            {isOnline === true && !isServiceAvailable && (
-              <View
-                style={[
-                  styles.connectionBanner,
-                  { backgroundColor: '#FFF7ED', borderColor: '#FDBA74' },
-                ]}
-              >
-                <MaterialIcon name="cloud-off" size={16} color="#EA580C" />
-                <Text style={[styles.connectionBannerText, { color: '#C2410C' }]}>
-                  Service temporarily unavailable
-                </Text>
-                <TouchableOpacity
-                  onPress={() => checkNeonConnection().then(setIsServiceAvailable)}
-                  style={styles.connectionBannerBtn}
-                >
-                  <Text style={[styles.connectionBannerBtnText, { color: '#C2410C' }]}>Retry</Text>
-                </TouchableOpacity>
-              </View>
-            )}
             <Animated.View style={{ opacity: fadeAnim }}>
-              {/* 1. HERO PROFILE ROW */}
+              {/* HERO PROFILE ROW */}
               <View style={styles.heroRow}>
                 <View style={styles.heroAvatar}>
-                  {(() => {
-                    const effectiveName =
-                      (user &&
-                        ((user as any).fullName ||
-                          (user as any).firstName ||
-                          (user as any).name)) ||
-                      fallbackSession?.name ||
-                      null;
-                    const effectiveImage =
-                      (user as any)?.imageUrl ||
-                      (user as any)?.image ||
-                      fallbackSession?.imageUrl ||
-                      fallbackSession?.image;
-
-                    return (
-                      <View>
-                        <UserAvatar
-                          size={48}
-                          name={effectiveName || undefined}
-                          imageUrl={effectiveImage}
-                          onPress={handleChangeProfilePhoto}
-                        />
-                        {fallbackSession && !user ? (
-                          <View style={styles.localBadgeInline}>
-                            <MaterialIcon name="cloud-off" size={12} color="#B91C1C" />
-                          </View>
-                        ) : null}
-                      </View>
-                    );
-                  })()}
-                  {/* Verified Badge */}
-                  {(user as any)?.emailAddresses?.some(
-                    (e: any) => e.verification?.status === 'verified'
-                  ) && (
-                    <View style={styles.verifiedBadge}>
-                      <MaterialIcon name="check" size={12} color="white" />
-                    </View>
-                  )}
-                </View>
-
-                <View style={styles.heroInfo}>
-                  <Text style={styles.heroName}>
-                    {(user as any)?.fullName ||
-                      (user as any)?.name ||
-                      fallbackSession?.name ||
-                      'User'}
-                  </Text>
-                  <Text style={styles.heroEmail}>
-                    {(user as any)?.primaryEmailAddress?.emailAddress ||
-                      fallbackSession?.email ||
-                      'No email linked'}
-                  </Text>
-                  <View style={styles.authMethodContainer}>
-                    <MaterialIcon
-                      name={hasPassword ? 'lock' : 'public'}
-                      size={12}
-                      color={colors.primary || '#3B82F6'}
-                      style={{ marginRight: 4 }}
-                    />
-                    <Text style={styles.authMethodText}>
-                      {hasPassword ? 'Password Secured' : 'Social Login'}
-                    </Text>
+                  <Text style={styles.heroAvatarText}>{userInitial}</Text>
+                  <View style={styles.verifiedBadge}>
+                    <MaterialIcon name="check" size={12} color="white" />
                   </View>
-                  <TouchableOpacity
-                    style={[
-                      styles.changePhotoButton,
-                      isUpdatingPhoto && styles.changePhotoButtonDisabled,
-                    ]}
-                    activeOpacity={0.7}
-                    onPress={handleChangeProfilePhoto}
-                    disabled={isUpdatingPhoto || isOnline !== true || !isServiceAvailable}
-                  >
-                    {isUpdatingPhoto ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Text style={styles.changePhotoButtonText}>
-                        {isOnline === null
-                          ? 'Checking...'
-                          : !isOnline
-                            ? 'Offline'
-                            : !isServiceAvailable
-                              ? 'Service Down'
-                              : 'Change Photo'}
-                      </Text>
-                    )}
-                  </TouchableOpacity>
+                </View>
+                <View style={styles.heroInfo}>
+                  <Text style={styles.heroName}>{user?.name || 'Guest User'}</Text>
+                  <Text style={styles.heroEmail}>{user?.email || 'No email linked'}</Text>
                 </View>
               </View>
 
-              {/* 2. PASSWORD SECTION */}
+              {/* 1. NAME SECTION */}
+              <ExpandableCard
+                item={{
+                  id: 'username',
+                  title: 'Personal Info',
+                  description: 'Update display name',
+                  icon: 'person-outline',
+                  bgColor: '#EEF2FF',
+                  iconColor: colors.primary,
+                }}
+                index={0}
+                isExpanded={activeCard === 'username'}
+                onToggle={() => toggleCard('username')}
+              >
+                <CustomInput
+                  label="Full Name"
+                  value={username}
+                  onChangeText={setUsername}
+                  placeholder="Your Name"
+                  leftIcon={<MaterialIcon name="badge" size={20} color={colors.muted} />}
+                />
+                <Button
+                  title="Save Changes"
+                  loading={savingUsername}
+                  onPress={handleSaveUsername}
+                  buttonStyle={styles.primaryBtn}
+                  titleStyle={styles.btnText}
+                />
+              </ExpandableCard>
+
+              {/* 2. EMAIL SECTION */}
+              <ExpandableCard
+                item={{
+                  id: 'email',
+                  title: 'Email Address',
+                  description: 'Manage login email',
+                  icon: 'mail-outline',
+                  bgColor: '#ECFDF5',
+                  iconColor: colors.accentGreen,
+                }}
+                index={1}
+                isExpanded={activeCard === 'email'}
+                onToggle={() => toggleCard('email')}
+              >
+                <CustomInput
+                  label="Email"
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  leftIcon={<MaterialIcon name="email" size={20} color={colors.muted} />}
+                />
+                <Button
+                  title="Update Email"
+                  loading={savingEmail}
+                  onPress={handleSaveEmail}
+                  buttonStyle={styles.primaryBtn}
+                  titleStyle={styles.btnText}
+                />
+              </ExpandableCard>
+
+              {/* 3. PASSWORD SECTION */}
               <ExpandableCard
                 item={{
                   id: 'password',
-                  title: hasPassword ? 'Change Password' : 'Set Password',
-                  description: hasPassword
-                    ? 'Update your login password'
-                    : 'Secure account with a password',
-                  icon: hasPassword ? 'lock-outline' : 'lock-open',
-                  bgColor: '#FFF7ED', // Orange Tint
-                  iconColor: '#EA580C',
+                  title: 'Security',
+                  description: 'Change password',
+                  icon: 'lock-outline',
+                  bgColor: '#FEF3C7',
+                  iconColor: colors.accentOrange,
                 }}
+                index={2}
                 isExpanded={activeCard === 'password'}
                 onToggle={() => toggleCard('password')}
               >
-                {hasPassword && (
-                  <CustomInput
-                    label="Current Password"
-                    placeholder="Enter current password"
-                    secureTextEntry={!showCur}
-                    value={curPass}
-                    onChangeText={setCurPass}
-                    rightIcon={
-                      <MaterialIcon
-                        name={showCur ? 'visibility' : 'visibility-off'}
-                        size={20}
-                        color={colors.muted || '#94A3B8'}
-                        onPress={() => setShowCur(!showCur)}
-                      />
-                    }
-                  />
-                )}
+                <CustomInput
+                  label="Current Password"
+                  secureTextEntry={!showCur}
+                  value={curPass}
+                  onChangeText={setCurPass}
+                  rightIcon={
+                    <MaterialIcon
+                      name={showCur ? 'visibility' : 'visibility-off'}
+                      size={20}
+                      color={colors.muted}
+                      onPress={() => setShowCur(!showCur)}
+                    />
+                  }
+                />
                 <CustomInput
                   label="New Password"
-                  placeholder="Min 8 characters"
                   secureTextEntry={!showNew}
                   value={newPass}
                   onChangeText={setNewPass}
@@ -776,14 +368,13 @@ const AccountManagementScreen = () => {
                     <MaterialIcon
                       name={showNew ? 'visibility' : 'visibility-off'}
                       size={20}
-                      color={colors.muted || '#94A3B8'}
+                      color={colors.muted}
                       onPress={() => setShowNew(!showNew)}
                     />
                   }
                 />
                 <CustomInput
-                  label="Confirm Password"
-                  placeholder="Re-enter new password"
+                  label="Confirm New Password"
                   secureTextEntry={!showConfirm}
                   value={confirmPass}
                   onChangeText={setConfirmPass}
@@ -791,89 +382,56 @@ const AccountManagementScreen = () => {
                     <MaterialIcon
                       name={showConfirm ? 'visibility' : 'visibility-off'}
                       size={20}
-                      color={colors.muted || '#94A3B8'}
+                      color={colors.muted}
                       onPress={() => setShowConfirm(!showConfirm)}
                     />
                   }
                 />
                 <Button
-                  title={hasPassword ? 'Update Password' : 'Set Password'}
+                  title="Update Password"
                   loading={savingPasswordState}
                   onPress={handlePasswordSave}
                   buttonStyle={styles.primaryBtn}
                   titleStyle={styles.btnText}
-                  disabled={!isOnline || !isServiceAvailable}
-                  disabledStyle={{ backgroundColor: '#CBD5E1' }}
                 />
               </ExpandableCard>
-
-              {/* 3. APP SECURITY (BIOMETRICS) */}
-              {!isLoadingBiometrics && hasBiometricHardware && (
-                <ExpandableCard
-                  item={{
-                    id: 'app_security',
-                    title: 'App Security',
-                    description: `Secure using ${biometricType}`,
-                    icon: 'fingerprint',
-                    bgColor: '#EFF6FF', // Blue Tint
-                    iconColor: colors.primary || '#3B82F6',
-                  }}
-                  isExpanded={activeCard === 'app_security'}
-                  onToggle={() => toggleCard('app_security')}
-                >
-                  <View style={styles.switchRow}>
-                    <View style={{ flex: 1, paddingRight: 10 }}>
-                      <Text style={styles.switchLabel}>Enable {biometricType}</Text>
-                      <Text style={styles.switchDesc}>
-                        Require {biometricType} authentication to open the app.
-                      </Text>
-                    </View>
-                    <Switch
-                      value={biometricsEnabled}
-                      onValueChange={toggleBiometrics}
-                      trackColor={{ false: '#E2E8F0', true: colors.primary || '#3B82F6' }}
-                      thumbColor={'#fff'}
-                    />
-                  </View>
-                </ExpandableCard>
-              )}
 
               {/* 4. DELETE SECTION */}
               <ExpandableCard
                 item={{
                   id: 'delete',
                   title: 'Delete Account',
-                  description: 'Permanently remove all data',
+                  description: 'Permanently remove data',
                   icon: 'delete-outline',
-                  bgColor: '#FEF2F2', // Red Tint
-                  iconColor: '#EF4444',
+                  bgColor: '#FEE2E2',
+                  iconColor: colors.accentRed,
                 }}
+                index={3}
                 isExpanded={activeCard === 'delete'}
                 onToggle={() => toggleCard('delete')}
               >
                 <View style={styles.dangerZone}>
-                  <View style={styles.dangerAlert}>
-                    <MaterialIcon
-                      name="warning"
-                      size={20}
-                      color="#991B1B"
-                      style={{ marginBottom: 8 }}
-                    />
-                    <Text style={styles.dangerText}>
-                      This action will permanently delete your account, transactions, and settings.
-                      This cannot be undone.
-                    </Text>
-                  </View>
+                  <Text style={styles.dangerText}>
+                    Warning: This action is irreversible. All your transactions, settings, and data
+                    will be permanently deleted.
+                  </Text>
                   <Button
-                    title="Delete Account Forever"
+                    title="Delete Forever"
                     buttonStyle={styles.destructiveBtn}
                     onPress={handleDelete}
                     loading={deletingAccount}
+                    icon={
+                      <MaterialIcon
+                        name="delete-forever"
+                        size={20}
+                        color="white"
+                        style={{ marginRight: 8 }}
+                      />
+                    }
                   />
                 </View>
               </ExpandableCard>
 
-              {/* Bottom Spacer */}
               <View style={{ height: 100 }} />
             </Animated.View>
           </ScrollView>
@@ -887,154 +445,60 @@ const AccountManagementScreen = () => {
 const styles = StyleSheet.create({
   mainContainer: {
     flex: 1,
-    backgroundColor: colors.background || '#F8FAFC',
+    backgroundColor: colors.background,
   },
   safeArea: {
     flex: 1,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   scrollContent: {
     padding: 20,
     paddingTop: 10,
   },
 
-  offlineCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(185, 28, 28, 0.14)',
-    marginBottom: 18,
-  },
-  offlineIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#FEF2F2',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(185, 28, 28, 0.12)',
-    marginBottom: 10,
-  },
-  offlineTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: colors.text || '#1E293B',
-    marginBottom: 6,
-  },
-  offlineDesc: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.muted || '#64748B',
-    marginBottom: 14,
-  },
-  offlineBackBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    alignSelf: 'flex-start',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: '#F1F5F9',
-  },
-  offlineBackText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.text || '#1E293B',
-  },
-  offlineRetryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    alignSelf: 'flex-start',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: colors.primary || '#3B82F6',
-    marginTop: 10,
-  },
-  offlineRetryText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  connectionBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: 'rgba(59, 130, 246, 0.2)',
-    marginBottom: 12,
-  },
-  connectionBannerText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.primary || '#3B82F6',
-  },
-  connectionBannerBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: colors.primary || '#3B82F6',
-  },
-  connectionBannerBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
   /* HERO ROW */
   heroRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: colors.card,
     borderRadius: 20,
     padding: 20,
     marginBottom: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
     // Soft Shadow
-    shadowColor: '#64748B',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 8,
+    elevation: 2,
   },
   heroAvatar: {
-    position: 'relative',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: colors.primarySoft || '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
     marginRight: 16,
+    position: 'relative',
   },
-  localBadgeInline: {
-    position: 'absolute',
-    right: -6,
-    bottom: -6,
-    backgroundColor: '#FEF2F2',
-    borderRadius: 10,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(185,28,28,0.12)',
+  heroAvatarText: {
+    fontSize: 26,
+    fontWeight: '700',
+    color: colors.primary,
   },
   verifiedBadge: {
     position: 'absolute',
-    bottom: -2,
-    right: -2,
-    backgroundColor: colors.primary || '#3B82F6',
+    bottom: 0,
+    right: 0,
+    backgroundColor: colors.primary,
     borderRadius: 10,
     width: 20,
     height: 20,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: '#fff',
+    borderColor: colors.card,
   },
   heroInfo: {
     flex: 1,
@@ -1042,82 +506,26 @@ const styles = StyleSheet.create({
   heroName: {
     fontSize: 20,
     fontWeight: '700',
-    color: colors.text || '#1E293B',
+    color: colors.text,
     marginBottom: 4,
   },
   heroEmail: {
     fontSize: 14,
-    color: colors.muted || '#64748B',
-    marginBottom: 8,
-  },
-  authMethodContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  authMethodText: {
-    fontSize: 12,
-    color: colors.primary || '#3B82F6',
-    fontWeight: '600',
-  },
-  changePhotoButton: {
-    marginTop: 10,
-    alignSelf: 'flex-start',
-    backgroundColor: colors.primary || '#3B82F6',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-  },
-  changePhotoButtonDisabled: {
-    opacity: 0.7,
-  },
-  changePhotoButtonText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  /* SECURITY TOGGLE */
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 4,
-  },
-  switchLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text || '#1E293B',
-    marginBottom: 4,
-  },
-  switchDesc: {
-    fontSize: 13,
-    color: colors.muted || '#64748B',
-    lineHeight: 18,
+    color: colors.muted,
   },
 
   /* CARDS */
   card: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.card,
     borderRadius: 16,
     marginBottom: 16,
-    overflow: 'hidden',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    // Slight shadow
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 4,
-    elevation: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
   },
   cardExpanded: {
-    borderColor: colors.primary || '#3B82F6',
-    elevation: 2,
+    borderColor: colors.primary, // Highlight border when open
+    backgroundColor: '#fff',
   },
   cardDanger: {
     borderColor: '#FECACA',
@@ -1141,18 +549,18 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: colors.text || '#1E293B',
+    color: colors.text,
     marginBottom: 2,
   },
   cardDesc: {
     fontSize: 13,
-    color: colors.muted || '#64748B',
+    color: colors.muted,
   },
   cardBody: {
     paddingHorizontal: 16,
     paddingBottom: 20,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: colors.border,
     paddingTop: 16,
   },
 
@@ -1162,27 +570,25 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   inputField: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceMuted || '#F3F4F6',
     borderBottomWidth: 0,
     borderRadius: 12,
     paddingHorizontal: 12,
     height: 50,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
   },
   inputText: {
     fontSize: 15,
-    color: colors.text || '#1E293B',
+    color: colors.text,
   },
   inputLabel: {
     fontSize: 13,
-    color: colors.text || '#1E293B',
+    color: colors.text,
     fontWeight: '600',
     marginBottom: 6,
     marginLeft: 4,
   },
   primaryBtn: {
-    backgroundColor: colors.primary || '#3B82F6',
+    backgroundColor: colors.primary,
     borderRadius: 12,
     paddingVertical: 14,
     marginTop: 8,
@@ -1196,25 +602,19 @@ const styles = StyleSheet.create({
   dangerZone: {
     alignItems: 'center',
   },
-  dangerAlert: {
-    backgroundColor: '#FEF2F2',
-    padding: 16,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginBottom: 16,
-    width: '100%',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-  },
   dangerText: {
-    color: '#991B1B',
+    color: '#7f1d1d',
     textAlign: 'center',
     fontSize: 13,
+    marginBottom: 16,
+    backgroundColor: '#FEF2F2',
+    padding: 12,
+    borderRadius: 8,
+    width: '100%',
     lineHeight: 20,
-    fontWeight: '500',
   },
   destructiveBtn: {
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.accentRed,
     paddingVertical: 12,
     borderRadius: 12,
     width: '100%',

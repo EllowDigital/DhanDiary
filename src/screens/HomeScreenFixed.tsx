@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Constants from 'expo-constants';
 import {
   View,
   StyleSheet,
@@ -6,670 +7,677 @@ import {
   StatusBar,
   useWindowDimensions,
   FlatList,
+  ScrollView,
   Animated,
-  LayoutAnimation,
-  Platform,
-  ActivityIndicator,
-  RefreshControl,
-  Image,
+  Easing,
+  LayoutChangeEvent,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { ViewStyle } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@rneui/themed';
+import SimpleButtonGroup from '../components/SimpleButtonGroup';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { useNavigation } from '@react-navigation/native';
-import Svg, { Defs, LinearGradient, Stop, Rect, Circle } from 'react-native-svg';
-import { LineChart, PieChart } from 'react-native-chart-kit';
+import { useAuth } from '../hooks/useAuth';
+import { useEntries } from '../hooks/useEntries';
+import useDelayedLoading from '../hooks/useDelayedLoading';
+import FullScreenSpinner from '../components/FullScreenSpinner';
+import UpdateBanner from '../components/UpdateBanner';
+import { useInternetStatus } from '../hooks/useInternetStatus';
+import * as Updates from 'expo-updates';
 import dayjs from 'dayjs';
 
-// --- CUSTOM HOOKS & UTILS ---
-import { useAuth } from '../hooks/useAuth';
-import { getSession } from '../db/session';
-import { subscribeSession } from '../utils/sessionEvents';
-import { useEntries } from '../hooks/useEntries';
-import { useFinancePreferences } from '../hooks/useFinancePreferences';
-import { currencyOf, entriesForCurrency, formatLedgerAmount } from '../utils/financePreferences';
-import useDelayedLoading from '../hooks/useDelayedLoading';
-import UserAvatar from '../components/UserAvatar';
-import { dayjsFrom, formatDate } from '../utils/date';
-import { subscribeSyncStatus } from '../services/syncManager';
-import { isExpense as isExpenseType, isIncome as isIncomeType } from '../utils/transactionType';
-import { getIconForCategory } from '../constants/categories';
-import { colors as themeColors } from '../utils/design';
-import { enableLegacyLayoutAnimations } from '../utils/layoutAnimation';
+// SVG & Design
+import Svg, {
+  Defs,
+  LinearGradient as SvgLinearGradient,
+  Stop,
+  Rect,
+  Circle,
+  Path,
+} from 'react-native-svg';
+import { spacing, colors } from '../utils/design';
 
-enableLegacyLayoutAnimations();
+// --- CATEGORY CONFIGURATION ---
+export const ALLOWED_CATEGORIES = [
+  'Food',
+  'Transport',
+  'Bills',
+  'Salary',
+  'Shopping',
+  'Health',
+  'Education',
+  'Entertainment',
+  'Other',
+] as const;
 
-// --- CONSTANTS ---
-const COLORS = {
-  primary: themeColors.primary,
-  primaryDark: '#1E40AF', // Keep as variant not in design system
-  background: themeColors.background,
-  card: themeColors.card,
-  textMain: themeColors.text,
-  textSub: themeColors.muted,
-  success: themeColors.accentGreen,
-  successBg: themeColors.accentGreenSoft, // Approx match
-  danger: themeColors.accentRed,
-  dangerBg: themeColors.accentRedSoft, // Approx match
-  border: themeColors.border,
+// 1. Icon Mapping - Fixed & Expanded
+const getIconForCategory = (cat?: string | null) => {
+  const normalized = (cat || 'other').trim().toLowerCase();
+  switch (normalized) {
+    case 'food':
+      return 'restaurant';
+    case 'transport':
+      return 'directions-car';
+    case 'bills':
+      return 'receipt-long';
+    case 'salary':
+      return 'attach-money';
+    case 'shopping':
+      return 'shopping-bag';
+    case 'health':
+      return 'medical-services';
+    case 'education':
+      return 'school';
+    case 'entertainment':
+      return 'movie';
+    case 'party':
+      return 'celebration';
+    case 'other':
+      return 'category';
+    default:
+      return 'category';
+  }
 };
 
-const CHART_PALETTE = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899'];
+// 2. Helper to get Display Name (e.g. "transport" -> "Transport")
+const getCategoryDisplayName = (cat?: string | null) => {
+  if (!cat) return 'Other';
+  const normalized = cat.trim().toLowerCase();
+  // Find the matching official category with proper casing
+  const match = ALLOWED_CATEGORIES.find((c) => c.toLowerCase() === normalized);
+  // If found return it, otherwise capitalize the first letter of the input
+  return match || normalized.charAt(0).toUpperCase() + normalized.slice(1);
+};
 
-// --- TYPES ---
-interface Transaction {
-  local_id: string;
-  amount: number | string;
-  type: 'in' | 'out';
-  category?: string;
-  currency?: string;
-  note?: string;
-  date: string | Date;
+// 3. Ensure Category Logic for Charts
+const ensureCategory = (value?: string | null) => {
+  if (!value) return 'Other';
+  const match = ALLOWED_CATEGORIES.find((c) => c.toLowerCase() === value.toLowerCase());
+  return match || 'Other';
+};
+
+// --- CHART KIT SAFE LOAD ---
+let PieChart: any = null;
+let BarChart: any = null;
+try {
+  const ck = require('react-native-chart-kit');
+  PieChart = ck?.PieChart ?? ck.default?.PieChart ?? null;
+  BarChart = ck?.BarChart ?? ck.default?.BarChart ?? null;
+} catch (e) {
+  console.warn('react-native-chart-kit not installed.');
 }
 
-// --- FORMATTING UTILS ---
-// --- SUB-COMPONENTS ---
+const PIE_COLORS = [
+  colors.primary,
+  colors.accentBlue,
+  colors.accentGreen,
+  colors.accentOrange,
+  colors.accentRed,
+  colors.secondary,
+];
 
-// 1. WAVE CHART
-const CleanWaveChart = React.memo(({ data, width }: { data: number[]; width: number }) => {
-  // Ensure we have enough data points to draw a line, or fill with zeros
-  const safeData = data.length > 0 ? data : [0, 0, 0, 0, 0, 0];
-  const hasValues = safeData.some((v) => v !== 0);
+// --- COMPONENT: COMPACT TRANSACTION ROW ---
+// FIX: Swapped logic. Title is now Category (to match Icon). Subtitle is Note.
+const CompactTransactionRow = ({ item, onPress }: { item: any; onPress: () => void }) => {
+  const isExpense = item.type === 'out';
+  const color = isExpense ? colors.accentRed : colors.accentGreen;
 
-  if (!hasValues) {
-    return (
-      <View style={styles.emptyChartBox}>
-        <MaterialIcon name="show-chart" size={48} color={COLORS.border} />
-        <Text style={styles.emptyText}>No spending trend yet</Text>
-      </View>
-    );
-  }
-
-  return (
-    <View style={styles.chartContainer}>
-      <LineChart
-        data={{
-          labels: [],
-          datasets: [{ data: safeData }],
-        }}
-        width={width}
-        height={180}
-        withDots={false}
-        withInnerLines={false}
-        withOuterLines={false}
-        withVerticalLines={false}
-        withHorizontalLines={false}
-        withVerticalLabels={false}
-        withHorizontalLabels={false}
-        chartConfig={{
-          backgroundColor: COLORS.card,
-          backgroundGradientFrom: COLORS.card,
-          backgroundGradientTo: COLORS.card,
-          decimalPlaces: 0,
-          color: (opacity = 1) => `rgba(37, 99, 235, ${opacity})`,
-          labelColor: () => 'transparent',
-          propsForBackgroundLines: { strokeWidth: 0 },
-          fillShadowGradientFrom: COLORS.primary,
-          fillShadowGradientTo: COLORS.primary,
-          fillShadowGradientFromOpacity: 0.25,
-          fillShadowGradientToOpacity: 0.0,
-        }}
-        bezier
-        style={{ paddingRight: 0, paddingLeft: 0 }}
-      />
-    </View>
-  );
-});
-
-// 2. PIE CHART
-const CleanPieChart = React.memo(({ data, width }: { data: any[]; width: number }) => {
-  const hasData = data && data.length > 0 && data.some((d) => d.population > 0);
-
-  if (!hasData) {
-    return (
-      <View style={styles.emptyChartBox}>
-        <MaterialIcon name="donut-large" size={48} color={COLORS.border} />
-        <Text style={styles.emptyText}>No expenses in this period</Text>
-      </View>
-    );
-  }
+  const categoryName = getCategoryDisplayName(item.category);
+  const iconName = getIconForCategory(item.category);
+  const noteText = item.note ? item.note.trim() : '';
 
   return (
-    <View style={styles.pieContainer}>
-      <PieChart
-        data={data}
-        width={width}
-        height={180}
-        chartConfig={{
-          color: (opacity = 1) => `rgba(0, 0, 0, ${opacity})`,
-        }}
-        accessor="population"
-        backgroundColor="transparent"
-        paddingLeft="0"
-        center={[width / 4, 0]}
-        absolute={false}
-        hasLegend={false}
-      />
-      <View style={styles.legendContainer}>
-        {data.slice(0, 5).map((item, i) => (
-          <View key={i} style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-            <Text style={styles.legendText} numberOfLines={1}>
-              {item.name}
-            </Text>
-          </View>
-        ))}
+    <TouchableOpacity style={styles.compactRow} onPress={onPress} activeOpacity={0.7}>
+      <View style={[styles.compactIcon, { backgroundColor: `${color}15` }]}>
+        <MaterialIcon name={iconName as any} size={20} color={color} />
       </View>
-    </View>
-  );
-});
-
-// 3. RANK LIST
-type RankListProps = { data: any[]; total: number; currency: string };
-const RankList = React.memo(({ data, total, currency }: RankListProps) => (
-  <View style={styles.rankContainer}>
-    {data.length === 0 ? (
-      <Text style={[styles.emptyText, { textAlign: 'center', marginVertical: 20 }]}>
-        No expenses to analyze
+      <View style={styles.compactContent}>
+        {/* PRIMARY TITLE: Category (Matches the Icon) */}
+        <Text style={styles.compactTitle} numberOfLines={1}>
+          {categoryName}
+        </Text>
+        {/* SUBTITLE: Note + Date */}
+        <Text style={styles.compactDate} numberOfLines={1}>
+          {noteText ? `${noteText} • ` : ''}
+          {dayjs(item.date || item.created_at).format('MMM D, h:mm A')}
+        </Text>
+      </View>
+      <Text style={[styles.compactAmount, { color: isExpense ? colors.text : colors.accentGreen }]}>
+        {isExpense ? '-' : '+'}₹{Number(item.amount).toLocaleString()}
       </Text>
-    ) : (
-      data.slice(0, 5).map((item, index) => {
-        const percent = total > 0 ? (item.population / total) * 100 : 0;
-        return (
-          <View key={index} style={styles.rankRow}>
-            <View style={styles.rankHeader}>
-              <View style={styles.rankLabelRow}>
-                <View style={[styles.rankDot, { backgroundColor: item.color }]} />
-                <Text style={styles.rankName}>{item.name}</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-                <Text style={styles.rankPercent}>{Math.round(percent)}%</Text>
-                <Text style={styles.rankAmt}>
-                  {' '}
-                  ({formatLedgerAmount(item.population, currency)})
-                </Text>
-              </View>
-            </View>
-            <View style={styles.progressBarBg}>
-              <View
-                style={[
-                  styles.progressBarFill,
-                  { width: `${percent}%`, backgroundColor: item.color || COLORS.primary },
-                ]}
-              />
-            </View>
-          </View>
-        );
-      })
-    )}
-  </View>
-));
-
-// 4. TRANSACTION ITEM
-const TransactionItem = React.memo(
-  ({ item, onPress }: { item: Transaction; onPress: () => void }) => {
-    const isInc = isIncomeType(item.type);
-    const category = item.category || 'Uncategorized';
-    const amount = Number(item.amount) || 0;
-
-    let iconName = getIconForCategory(category);
-    if (!iconName) iconName = isInc ? 'arrow-downward' : 'arrow-upward';
-
-    return (
-      <TouchableOpacity style={styles.txnCard} onPress={onPress} activeOpacity={0.7}>
-        <View
-          style={[
-            styles.txnIconBox,
-            { backgroundColor: isInc ? COLORS.successBg : COLORS.dangerBg },
-          ]}
-        >
-          <MaterialIcon
-            name={iconName as any}
-            size={22}
-            color={isInc ? COLORS.success : COLORS.danger}
-          />
-        </View>
-        <View style={styles.txnContent}>
-          <Text style={styles.txnTitle} numberOfLines={1}>
-            {category}
-          </Text>
-          <Text style={styles.txnSubtitle} numberOfLines={1}>
-            {item.note || formatDate(item.date)}
-          </Text>
-        </View>
-        <View style={styles.txnRight}>
-          <Text style={[styles.txnAmount, { color: isInc ? COLORS.success : COLORS.textMain }]}>
-            {isInc ? '+' : '-'}
-            {formatLedgerAmount(amount, currencyOf(item))}
-          </Text>
-          <Text style={styles.txnDate}>{dayjsFrom(item.date).format('h:mm A')}</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  }
-);
+    </TouchableOpacity>
+  );
+};
 
 // --- MAIN SCREEN ---
-const HomeScreen = () => {
+const HomeScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const { user } = useAuth();
-  const [fallbackSession, setFallbackSession] = useState<any>(null);
+  const { entries = [], isLoading = false } = useEntries(user?.id);
+  const showLoading = useDelayedLoading(Boolean(isLoading), 200);
 
-  const { entries, isLoading, isRefetching, refetch } = useEntries(user?.id);
-  const { preferences } = useFinancePreferences();
-  const ledgerCurrency = preferences.currency;
-  const showLoading = useDelayedLoading(Boolean(isLoading), 300);
+  // --- RESPONSIVE LOGIC ---
+  const { width: SCREEN_WIDTH } = useWindowDimensions();
+  const isTablet = SCREEN_WIDTH >= 768;
+  const isSmallPhone = SCREEN_WIDTH < 380;
 
-  const { width: screenWidth } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
+  const maxContentWidth = 800;
+  const horizontalPadding = isTablet ? spacing(6) : spacing(3);
+  const [containerWidth, setContainerWidth] = useState(SCREEN_WIDTH - spacing(6));
 
-  // Responsive Caps
-  const layoutWidth = Math.min(screenWidth, 720);
-  const CHART_WIDTH = Math.max(240, layoutWidth - 72); // Screen padding accounted
+  const isOnline = useInternetStatus();
+  const autoCheckRef = useRef(false);
+  const [updateBannerVisible, setUpdateBannerVisible] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState<string | undefined>();
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
+  const isExpoGo = Constants?.appOwnership === 'expo';
 
-  // State
-  const [showBalance, setShowBalance] = useState(true);
-  const [period, setPeriod] = useState<'week' | 'month'>('month');
-  const [chartType, setChartType] = useState<'wave' | 'pie' | 'list'>('wave');
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  const entriesCount = (entries as any[] | undefined)?.length ?? 0;
-  const showBootstrapSyncHint = entriesCount === 0 && isSyncing;
-
-  // Animations
+  // --- ANIMATIONS ---
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(30)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    Animated.timing(fadeAnim, { toValue: 1, duration: 800, useNativeDriver: true }).start();
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 800,
+        useNativeDriver: true,
+        easing: Easing.out(Easing.cubic),
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 800,
+        useNativeDriver: true,
+        easing: Easing.out(Easing.back(1.2)),
+      }),
+    ]).start();
 
-    // Optimization: Only listen for sync status if we have no entries (bootstrap mode).
-    // Once data exists, we don't need to trigger full screen re-renders for sync spinning.
-    if (entriesCount > 0) return;
-
-    const unsub = subscribeSyncStatus((s) => setIsSyncing(s === 'syncing'));
-    return () => {
-      try {
-        unsub?.();
-      } catch (e) {}
-    };
-  }, [fadeAnim, entriesCount]);
-
-  // Session & User Info
-  useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      try {
-        const s = await getSession();
-        if (mounted) setFallbackSession(s);
-      } catch (e) {}
-    };
-    load();
-    const unsub = subscribeSession((s) => {
-      if (mounted) setFallbackSession(s);
-    });
-    return () => {
-      mounted = false;
-      unsub();
-    };
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, { toValue: 1.05, duration: 3000, useNativeDriver: true }),
+        Animated.timing(pulseAnim, { toValue: 1, duration: 3000, useNativeDriver: true }),
+      ])
+    ).start();
   }, []);
 
-  const animateLayout = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-  };
-
-  const handleToggleChart = useCallback((type: 'wave' | 'pie' | 'list') => {
-    animateLayout();
-    setChartType(type);
-  }, []);
-
-  const handleTogglePeriod = useCallback((p: 'week' | 'month') => {
-    animateLayout();
-    setPeriod(p);
-  }, []);
+  // Filters
+  const [period, setPeriod] = useState<'week' | 'month'>('month');
+  const [chartType, setChartType] = useState<'pie' | 'bar'>('pie');
 
   // --- DATA PROCESSING ---
-  const { stats, chartData, recentEntries } = useMemo(() => {
-    const rawEntries = entriesForCurrency((entries || []) as any[], ledgerCurrency);
-    const cutOffMs =
-      period === 'week'
-        ? dayjs().subtract(6, 'day').startOf('day').valueOf()
-        : dayjs().startOf('month').startOf('day').valueOf();
+  const totalIn = useMemo(
+    () => entries.filter((e) => e.type === 'in').reduce((s, x) => s + Number(x.amount || 0), 0),
+    [entries]
+  );
+  const totalOut = useMemo(
+    () => entries.filter((e) => e.type === 'out').reduce((s, x) => s + Number(x.amount || 0), 0),
+    [entries]
+  );
+  const balance = totalIn - totalOut;
 
-    const wavePoints =
-      period === 'week' ? new Array(7).fill(0) : new Array(dayjs().daysInMonth()).fill(0);
-    const DAY_MS = 24 * 60 * 60 * 1000;
-    const catMap: Record<string, number> = Object.create(null);
+  // Net Trend
+  const netTrend = useMemo(() => {
+    if (!entries.length) return { delta: null };
+    const now = Date.now();
+    const week = 7 * 24 * 60 * 60 * 1000;
+    let current = 0;
+    let previous = 0;
+    entries.forEach((entry) => {
+      const stamp = new Date(entry.date || entry.created_at).getTime();
+      if (Number.isNaN(stamp)) return;
+      const value = entry.type === 'in' ? Number(entry.amount || 0) : -Number(entry.amount || 0);
+      if (stamp >= now - week) current += value;
+      else if (stamp >= now - week * 2) previous += value;
+    });
+    const delta = previous === 0 ? null : ((current - previous) / Math.abs(previous)) * 100;
+    return { delta };
+  }, [entries]);
 
-    let totalInAll = 0;
-    let totalOutAll = 0;
-    let periodIn = 0;
-    let periodOut = 0;
+  // Filter Period Entries
+  const periodStart = useMemo(
+    () =>
+      period === 'week' ? dayjs().startOf('day').subtract(6, 'day') : dayjs().startOf('month'),
+    [period]
+  );
 
-    const topRecent: Array<{ ts: number; e: any }> = [];
-    const TOP_N = 7;
+  const periodEntries = useMemo(() => {
+    const startValue = periodStart.valueOf();
+    return (entries || [])
+      .filter((entry: any) => {
+        const entryDate = dayjs(entry.date || entry.created_at).startOf('day');
+        return entryDate.isValid() && entryDate.valueOf() >= startValue;
+      })
+      .sort(
+        (a, b) => dayjs(b.date || b.created_at).valueOf() - dayjs(a.date || a.created_at).valueOf()
+      );
+  }, [entries, periodStart]);
 
-    for (const e of rawEntries) {
-      const amount = Number(e?.amount) || 0;
-      const isInc = isIncomeType(e?.type);
-      const isExp = isExpenseType(e?.type);
+  const periodLabel = period === 'week' ? 'Last 7 Days' : 'This Month';
+  const periodIncome = periodEntries
+    .filter((e) => e.type === 'in')
+    .reduce((s, x) => s + Number(x.amount), 0);
+  const periodExpense = periodEntries
+    .filter((e) => e.type === 'out')
+    .reduce((s, x) => s + Number(x.amount), 0);
 
-      if (isInc) totalInAll += amount;
-      if (isExp) totalOutAll += amount;
+  // Pie Chart Data
+  const pieExpenseData = useMemo(() => {
+    const map: Record<string, number> = {};
+    periodEntries
+      .filter((e) => e.type === 'out')
+      .forEach((e) => {
+        const cat = ensureCategory(e.category);
+        map[cat] = (map[cat] || 0) + Number(e.amount);
+      });
 
-      const ts = dayjsFrom(e?.date ?? e?.created_at).valueOf();
+    if (!map || Object.keys(map).length === 0) return [];
 
-      // Recent Transactions Logic (Insertion Sort for Top N)
-      if (Number.isFinite(ts)) {
-        if (topRecent.length < TOP_N || ts > topRecent[topRecent.length - 1].ts) {
-          let inserted = false;
-          for (let i = 0; i < topRecent.length; i++) {
-            if (ts > topRecent[i].ts) {
-              topRecent.splice(i, 0, { ts, e });
-              inserted = true;
-              break;
-            }
-          }
-          if (!inserted) topRecent.push({ ts, e });
-          if (topRecent.length > TOP_N) topRecent.length = TOP_N;
-        }
-      }
-
-      // Chart Data Logic
-      const dayStartMs = dayjs(ts).startOf('day').valueOf();
-      if (!Number.isFinite(dayStartMs) || dayStartMs < cutOffMs) continue;
-
-      if (isInc) periodIn += amount;
-      if (isExp) periodOut += amount;
-
-      if (isExp) {
-        const targetIdx =
-          period === 'week'
-            ? Math.round((dayStartMs - cutOffMs) / DAY_MS)
-            : dayjs(dayStartMs).date() - 1;
-
-        if (targetIdx >= 0 && targetIdx < wavePoints.length) {
-          wavePoints[targetIdx] += amount;
-        }
-
-        const c = e?.category || 'Other';
-        catMap[c] = (catMap[c] || 0) + amount;
-      }
-    }
-
-    const piePoints = Object.keys(catMap)
-      .map((name, i) => ({
+    return Object.entries(map)
+      .map(([name, population], i) => ({
         name,
-        population: catMap[name],
-        color: CHART_PALETTE[i % CHART_PALETTE.length],
-        legendFontColor: '#333',
+        population,
+        color: PIE_COLORS[i % PIE_COLORS.length],
+        legendFontColor: colors.text,
         legendFontSize: 12,
       }))
       .sort((a, b) => b.population - a.population);
+  }, [periodEntries]);
 
-    return {
-      stats: { in: periodIn, out: periodOut, bal: totalInAll - totalOutAll },
-      chartData: { wave: wavePoints, pie: piePoints },
-      recentEntries: topRecent.map((x) => x.e),
-    };
-  }, [entries, period, ledgerCurrency]);
+  // Bar Chart Data
+  const weeklyBar = useMemo(() => {
+    const labels: string[] = [];
+    const incomeData: number[] = [];
+    const expenseData: number[] = [];
 
-  const header = useMemo(
-    () => (
-      <View style={styles.headerContainer}>
-        {/* 1. Top Bar */}
-        <View style={styles.topBar}>
-          <View style={styles.userInfoRow}>
-            <UserAvatar
-              size={42}
-              name={user?.name || fallbackSession?.name}
-              imageUrl={
-                user?.imageUrl || user?.image || fallbackSession?.imageUrl || fallbackSession?.image
-              }
-              onPress={() => navigation.navigate('Account')}
-            />
-            <View style={{ marginLeft: 12 }}>
-              <Text style={styles.greetingText}>Welcome Back,</Text>
-              <Text style={styles.userName}>
-                {user?.name?.split(' ')[0] || fallbackSession?.name?.split(' ')[0] || 'User'}
-              </Text>
-            </View>
-          </View>
-          <TouchableOpacity onPress={() => navigation.openDrawer()} style={styles.menuBtn}>
-            <MaterialIcon name="menu" size={26} color={COLORS.textMain} />
-          </TouchableOpacity>
-        </View>
+    if (period === 'week') {
+      for (let i = 6; i >= 0; i--) {
+        const d = dayjs().subtract(i, 'day');
+        labels.push(d.format('dd'));
+        const dayStr = d.format('YYYY-MM-DD');
+        const dayEntries = periodEntries.filter(
+          (e) => dayjs(e.date).format('YYYY-MM-DD') === dayStr
+        );
+        incomeData.push(
+          dayEntries.filter((e) => e.type === 'in').reduce((s, e) => s + Number(e.amount), 0)
+        );
+        expenseData.push(
+          dayEntries.filter((e) => e.type === 'out').reduce((s, e) => s + Number(e.amount), 0)
+        );
+      }
+    } else {
+      for (let i = 0; i < 4; i++) {
+        labels.push(`W${i + 1}`);
+        incomeData.push(0);
+        expenseData.push(0);
+      }
+      periodEntries.forEach((e) => {
+        const idx = Math.min(Math.floor((dayjs(e.date).date() - 1) / 7), 3);
+        if (e.type === 'in') incomeData[idx] += Number(e.amount);
+        else expenseData[idx] += Number(e.amount);
+      });
+    }
+    return { labels, income: incomeData, expense: expenseData };
+  }, [periodEntries, period]);
 
-        {/* 2. Hero Card */}
-        <Animated.View style={[styles.heroCardShadow, { opacity: fadeAnim }]}>
-          <View style={styles.heroCardSurface}>
-            <Svg style={StyleSheet.absoluteFill}>
-              <Defs>
-                <LinearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
-                  <Stop offset="0" stopColor="#3B82F6" />
-                  <Stop offset="1" stopColor="#1D4ED8" />
-                </LinearGradient>
-              </Defs>
-              <Rect width="100%" height="100%" fill="url(#heroGrad)" />
-              <Circle cx="85%" cy="15%" r="80" fill="white" fillOpacity="0.1" />
-              <Circle cx="10%" cy="90%" r="50" fill="white" fillOpacity="0.08" />
-            </Svg>
+  // Highlights & Recent
+  const periodActiveDays = new Set(periodEntries.map((e) => dayjs(e.date).format('YYYY-MM-DD')))
+    .size;
+  const periodAvgTicket = periodEntries.length
+    ? periodEntries.reduce((s, x) => s + Number(x.amount), 0) / periodEntries.length
+    : 0;
+  const topExpense = pieExpenseData && pieExpenseData.length > 0 ? pieExpenseData[0].name : 'None';
 
-            <View style={styles.cardInner}>
-              <View style={styles.cardHeader}>
-                <Text style={styles.balanceLabel}>Total Balance ({ledgerCurrency})</Text>
-                <TouchableOpacity
-                  onPress={() => setShowBalance(!showBalance)}
-                  style={styles.eyeBtn}
-                >
-                  <MaterialIcon
-                    name={showBalance ? 'visibility' : 'visibility-off'}
-                    size={18}
-                    color="rgba(255,255,255,0.7)"
-                  />
-                </TouchableOpacity>
-              </View>
+  // FIX: Strictly limiting recent transactions to 6 items
+  const recent = useMemo(() => (entries || []).slice(0, 6), [entries]);
 
-              <View style={styles.balanceRow}>
-                <Text style={styles.balanceAmount} numberOfLines={1} adjustsFontSizeToFit>
-                  {showBalance ? formatLedgerAmount(stats.bal, ledgerCurrency) : '••••••'}
-                </Text>
-              </View>
+  // --- ACTIONS ---
+  const quickActions = [
+    {
+      label: 'Add',
+      icon: 'add-circle-outline',
+      onPress: () => navigation.navigate('AddEntry'),
+      primary: true,
+    },
+    { label: 'Stats', icon: 'bar-chart', onPress: () => navigation.navigate('Stats') },
+    { label: 'Settings', icon: 'settings', onPress: () => navigation.navigate('Settings') },
+  ];
 
-              {showBootstrapSyncHint && (
-                <View style={styles.bootstrapSyncHint}>
-                  <ActivityIndicator size="small" color="rgba(255,255,255,0.85)" />
-                  <Text style={styles.bootstrapSyncHintText}>Syncing your data…</Text>
-                </View>
-              )}
+  const highlights = [
+    {
+      label: 'Avg Ticket',
+      value: `₹${periodAvgTicket.toFixed(0)}`,
+      icon: 'receipt',
+      color: colors.accentBlue,
+    },
+    {
+      label: 'Active Days',
+      value: `${periodActiveDays}`,
+      icon: 'calendar-today',
+      color: colors.accentGreen,
+    },
+    { label: 'Top Spend', value: topExpense, icon: 'pie-chart', color: colors.accentOrange },
+  ];
 
-              <View style={styles.statsContainer}>
-                {/* Income */}
-                <View style={styles.statItem}>
-                  <View style={[styles.statIcon, { backgroundColor: 'rgba(16, 185, 129, 0.2)' }]}>
-                    <MaterialIcon name="arrow-downward" size={16} color="#4ADE80" />
-                  </View>
-                  <View>
-                    <Text style={styles.statLabel}>
-                      Income {period === 'week' ? '(7d)' : '(Mo)'}
-                    </Text>
-                    <Text style={styles.statValue}>
-                      {showBalance ? formatLedgerAmount(stats.in, ledgerCurrency) : '••••'}
-                    </Text>
-                  </View>
-                </View>
-                <View style={styles.statDivider} />
-                {/* Expense */}
-                <View style={styles.statItem}>
-                  <View style={[styles.statIcon, { backgroundColor: 'rgba(239, 68, 68, 0.2)' }]}>
-                    <MaterialIcon name="arrow-upward" size={16} color="#F87171" />
-                  </View>
-                  <View>
-                    <Text style={styles.statLabel}>
-                      Expense {period === 'week' ? '(7d)' : '(Mo)'}
-                    </Text>
-                    <Text style={styles.statValue}>
-                      {showBalance ? formatLedgerAmount(stats.out, ledgerCurrency) : '••••'}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            </View>
-          </View>
-        </Animated.View>
+  const handleBannerPress = async () => {
+    setUpdateBannerVisible(false);
+    try {
+      setApplyingUpdate(true);
+      const fetched = await Updates.fetchUpdateAsync();
+      if (fetched.isNew) await Updates.reloadAsync();
+    } catch (e) {
+    } finally {
+      setApplyingUpdate(false);
+    }
+  };
 
-        {/* 3. Quick Actions */}
-        <View style={styles.actionGrid}>
-          {[
-            { label: 'Add New', icon: 'add', nav: 'AddEntry', primary: true },
-            { label: 'Analytics', icon: 'bar-chart', nav: 'Analytics', primary: false },
-            { label: 'History', icon: 'history', nav: 'History', primary: false },
-          ].map((item, idx) => (
-            <TouchableOpacity
-              key={idx}
-              style={[styles.actionCard, item.primary && { backgroundColor: COLORS.primary }]}
-              onPress={() => navigation.navigate(item.nav)}
-              activeOpacity={0.8}
-            >
-              <MaterialIcon
-                name={item.icon as any}
-                size={24}
-                color={item.primary ? '#fff' : COLORS.primary}
-              />
-              <Text style={[styles.actionLabel, item.primary && { color: '#fff' }]}>
-                {item.label}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+  const onLayoutContainer = (e: LayoutChangeEvent) => setContainerWidth(e.nativeEvent.layout.width);
 
-        {/* 4. Chart Widget */}
-        <View style={styles.chartCard}>
-          <View style={styles.chartHeader}>
-            <View style={styles.chartToggles}>
-              {[
-                { id: 'wave', icon: 'show-chart' },
-                { id: 'pie', icon: 'pie-chart' },
-                { id: 'list', icon: 'list' },
-              ].map((t) => (
-                <TouchableOpacity
-                  key={t.id}
-                  style={[styles.chartToggleBtn, chartType === t.id && styles.chartToggleBtnActive]}
-                  onPress={() => handleToggleChart(t.id as any)}
-                >
-                  <MaterialIcon
-                    name={t.icon as any}
-                    size={20}
-                    color={chartType === t.id ? COLORS.primary : COLORS.textSub}
-                  />
-                </TouchableOpacity>
-              ))}
-            </View>
-            <View style={styles.periodSwitch}>
-              {['week', 'month'].map((p) => (
-                <TouchableOpacity
-                  key={p}
-                  style={[styles.periodBtn, period === p && styles.periodBtnActive]}
-                  onPress={() => handleTogglePeriod(p as any)}
-                >
-                  <Text style={[styles.periodText, period === p && styles.periodTextActive]}>
-                    {p === 'week' ? '7 Days' : 'Month'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-          <View style={styles.chartBody}>
-            {chartType === 'wave' && <CleanWaveChart data={chartData.wave} width={CHART_WIDTH} />}
-            {chartType === 'pie' && <CleanPieChart data={chartData.pie} width={CHART_WIDTH} />}
-            {chartType === 'list' && (
-              <RankList data={chartData.pie} total={stats.out} currency={ledgerCurrency} />
-            )}
-          </View>
-        </View>
+  useEffect(() => {
+    if (!isOnline || isExpoGo || autoCheckRef.current) return;
+    autoCheckRef.current = true;
+    (async () => {
+      try {
+        const res = await Updates.checkForUpdateAsync();
+        if (res.isAvailable) {
+          setUpdateMessage('New version available');
+          setUpdateBannerVisible(true);
+        }
+      } catch (e) {}
+    })();
+  }, [isOnline]);
 
-        {/* 5. Recent Header */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Recent Transactions</Text>
-          <TouchableOpacity onPress={() => navigation.navigate('History')}>
-            <Text style={styles.seeAllBtn}>View All</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    ),
-    [
-      navigation,
-      user,
-      fallbackSession,
-      fadeAnim,
-      showBalance,
-      stats,
-      period,
-      chartType,
-      chartData,
-      ledgerCurrency,
-      CHART_WIDTH,
-      handleToggleChart,
-      handleTogglePeriod,
-      showBootstrapSyncHint,
-    ]
-  );
-
-  const renderItem = useCallback(
-    ({ item }: { item: Transaction }) => (
-      <View style={styles.itemWrapper}>
-        <TransactionItem
-          item={item}
-          onPress={() => navigation.navigate('AddEntry', { local_id: (item as any).local_id })}
-        />
-      </View>
-    ),
-    [navigation]
+  const responsiveContainerStyle = useMemo<ViewStyle>(
+    () => ({
+      width: '100%',
+      maxWidth: maxContentWidth,
+      alignSelf: 'center',
+      paddingHorizontal: horizontalPadding,
+    }),
+    [maxContentWidth, horizontalPadding]
   );
 
   return (
-    <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+    <View style={styles.mainContainer}>
+      <UpdateBanner
+        visible={updateBannerVisible}
+        message={updateMessage}
+        onPress={handleBannerPress}
+        onClose={() => setUpdateBannerVisible(false)}
+      />
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        {showLoading && entriesCount === 0 && (
-          <View style={styles.loadingOverlay}>
-            <ActivityIndicator size="large" color={COLORS.primary} />
-          </View>
-        )}
+        <FullScreenSpinner visible={showLoading || applyingUpdate} />
 
         <FlatList
-          data={recentEntries}
-          keyExtractor={(item, index) => String(item?.local_id || index)}
-          ListHeaderComponent={header}
-          refreshControl={
-            <RefreshControl
-              refreshing={Boolean(isLoading || isRefetching)}
-              onRefresh={async () => {
-                await refetch();
-              }}
-              tintColor={COLORS.primary}
-            />
-          }
-          renderItem={renderItem as any}
-          contentContainerStyle={{ paddingBottom: 100 }}
+          data={recent}
+          keyExtractor={(item) => item.local_id || Math.random().toString()}
           showsVerticalScrollIndicator={false}
-          ListEmptyComponent={
-            !isLoading ? (
-              <View style={styles.emptyList}>
-                {showBootstrapSyncHint ? (
-                  <Text style={styles.emptyText}>Syncing data...</Text>
-                ) : (
-                  <>
-                    <Text style={styles.emptyText}>No recent transactions found.</Text>
-                    <TouchableOpacity
-                      style={styles.emptyBtn}
-                      onPress={() => navigation.navigate('AddEntry')}
+          // FIX: Large padding to ensure bottom scrollability
+          contentContainerStyle={{ paddingBottom: 150 }}
+          ListHeaderComponent={
+            <View style={responsiveContainerStyle}>
+              {/* --- HEADER --- */}
+              <Animated.View style={[styles.headerRow, { opacity: fadeAnim }]}>
+                <View style={styles.headerLeft}>
+                  <TouchableOpacity
+                    style={styles.menuButton}
+                    onPress={() => navigation.openDrawer()}
+                  >
+                    <MaterialIcon name="menu" size={24} color={colors.text} />
+                  </TouchableOpacity>
+                  <View>
+                    <Text style={styles.greetingSub}>Overview</Text>
+                    <Text style={styles.greetingName}>
+                      Hello, {user?.name?.split(' ')[0] || 'User'}
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.profileBtn}>
+                  <Text style={styles.profileInitial}>{user?.name?.[0]?.toUpperCase() || 'U'}</Text>
+                </View>
+              </Animated.View>
+
+              {/* --- HERO CARD --- */}
+              <Animated.View
+                style={[
+                  styles.heroContainer,
+                  { opacity: fadeAnim, transform: [{ translateY: slideAnim }] },
+                ]}
+              >
+                <Svg pointerEvents="none" style={StyleSheet.absoluteFill}>
+                  <Defs>
+                    <SvgLinearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
+                      <Stop offset="0" stopColor={colors.primary} stopOpacity="1" />
+                      <Stop offset="1" stopColor={colors.secondary} stopOpacity="1" />
+                    </SvgLinearGradient>
+                  </Defs>
+                  <Rect width="100%" height="100%" rx={24} fill="url(#heroGrad)" />
+                  <Circle cx="90%" cy="10%" r="90" fill="white" fillOpacity="0.1" />
+                  <Path
+                    d="M0 180 Q 100 120 400 220"
+                    fill="none"
+                    stroke="white"
+                    strokeWidth="30"
+                    strokeOpacity="0.05"
+                  />
+                </Svg>
+
+                <Animated.View style={[styles.heroGlow, { transform: [{ scale: pulseAnim }] }]} />
+
+                <View style={styles.heroContent}>
+                  <View style={styles.heroTopRow}>
+                    <View style={styles.glassPill}>
+                      <Text style={styles.glassPillText}>{periodLabel}</Text>
+                    </View>
+                    {netTrend.delta !== null && (
+                      <View
+                        style={[
+                          styles.glassPill,
+                          {
+                            backgroundColor:
+                              netTrend.delta >= 0
+                                ? 'rgba(74, 222, 128, 0.2)'
+                                : 'rgba(248, 113, 113, 0.2)',
+                          },
+                        ]}
+                      >
+                        <MaterialIcon
+                          name={netTrend.delta >= 0 ? 'trending-up' : 'trending-down'}
+                          size={14}
+                          color="white"
+                        />
+                        <Text style={styles.glassPillText}>
+                          {Math.abs(netTrend.delta).toFixed(1)}%
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.balanceBlock}>
+                    <Text style={styles.balanceLabel}>Total Balance</Text>
+                    <Text style={styles.balanceAmount} numberOfLines={1} adjustsFontSizeToFit>
+                      ₹{balance.toLocaleString('en-IN')}
+                    </Text>
+                  </View>
+
+                  <View style={styles.heroStatsRow}>
+                    <View style={styles.heroStat}>
+                      <View
+                        style={[styles.heroStatIcon, { backgroundColor: 'rgba(34,197,94,0.2)' }]}
+                      >
+                        <MaterialIcon name="arrow-downward" size={14} color="#86efac" />
+                      </View>
+                      <View>
+                        <Text style={styles.statLabel}>Income</Text>
+                        <Text style={styles.statValue}>
+                          ₹{Math.round(periodIncome).toLocaleString()}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.verticalDivider} />
+                    <View style={styles.heroStat}>
+                      <View
+                        style={[styles.heroStatIcon, { backgroundColor: 'rgba(239,68,68,0.2)' }]}
+                      >
+                        <MaterialIcon name="arrow-upward" size={14} color="#fca5a5" />
+                      </View>
+                      <View>
+                        <Text style={styles.statLabel}>Expense</Text>
+                        <Text style={styles.statValue}>
+                          ₹{Math.round(periodExpense).toLocaleString()}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              </Animated.View>
+
+              {/* --- QUICK ACTIONS --- */}
+              <View style={styles.actionsGrid}>
+                {quickActions.map((action, i) => (
+                  <TouchableOpacity
+                    key={i}
+                    style={[styles.actionBtn, { width: '31%' }]}
+                    onPress={action.onPress}
+                    activeOpacity={0.8}
+                  >
+                    <View
+                      style={[styles.actionIconBox, action.primary && styles.actionIconBoxPrimary]}
                     >
-                      <Text style={styles.emptyBtnText}>Add your first entry</Text>
-                    </TouchableOpacity>
-                  </>
+                      <MaterialIcon
+                        name={action.icon as any}
+                        size={24}
+                        color={action.primary ? 'white' : colors.primary}
+                      />
+                    </View>
+                    <Text style={styles.actionLabel}>{action.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* --- HIGHLIGHTS --- */}
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.highlightScroll}
+              >
+                {highlights.map((h, i) => (
+                  <View key={i} style={styles.highlightCard}>
+                    <View style={[styles.highlightIcon, { backgroundColor: `${h.color}15` }]}>
+                      <MaterialIcon name={h.icon as any} size={20} color={h.color} />
+                    </View>
+                    <View>
+                      <Text style={styles.highlightValue}>{h.value}</Text>
+                      <Text style={styles.highlightLabel}>{h.label}</Text>
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+
+              {/* --- STATS WIDGET --- */}
+              <View style={styles.statsWidget} onLayout={onLayoutContainer}>
+                <View style={styles.widgetHeader}>
+                  <Text style={styles.sectionTitle}>Analysis</Text>
+                  <View style={styles.widgetControls}>
+                    <SimpleButtonGroup
+                      buttons={['Pie', 'Bar']}
+                      selectedIndex={chartType === 'pie' ? 0 : 1}
+                      onPress={(i) => setChartType(i === 0 ? 'pie' : 'bar')}
+                      containerStyle={{ height: 28 }}
+                    />
+                    <SimpleButtonGroup
+                      buttons={['7D', '30D']}
+                      selectedIndex={period === 'week' ? 0 : 1}
+                      onPress={(i) => setPeriod(i === 0 ? 'week' : 'month')}
+                      containerStyle={{ height: 28 }}
+                    />
+                  </View>
+                </View>
+
+                {pieExpenseData.length > 0 || weeklyBar.income.some((v) => v > 0) ? (
+                  <View style={styles.chartContainer}>
+                    {chartType === 'pie' && PieChart && (
+                      <View style={styles.rowCentered}>
+                        <PieChart
+                          data={pieExpenseData}
+                          width={isTablet ? containerWidth * 0.5 : containerWidth}
+                          height={180}
+                          chartConfig={{ color: () => colors.primary }}
+                          accessor="population"
+                          backgroundColor="transparent"
+                          paddingLeft={isTablet ? '0' : '80'}
+                          center={[0, 0]}
+                          hasLegend={false}
+                        />
+                        <View style={[styles.customLegend, isTablet && { width: '50%' }]}>
+                          {pieExpenseData.slice(0, 4).map((item: any, i: number) => (
+                            <View key={i} style={styles.legendItem}>
+                              <View style={[styles.legendDot, { backgroundColor: item.color }]} />
+                              <Text style={styles.legendText} numberOfLines={1}>
+                                {item.name}
+                              </Text>
+                              <Text style={styles.legendValue}>
+                                {Math.round((item.population / periodExpense) * 100)}%
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      </View>
+                    )}
+                    {chartType === 'bar' && BarChart && (
+                      <BarChart
+                        data={{
+                          labels: weeklyBar.labels,
+                          datasets: [{ data: weeklyBar.income }, { data: weeklyBar.expense }],
+                        }}
+                        width={containerWidth - 32}
+                        height={180}
+                        yAxisLabel="₹"
+                        chartConfig={{
+                          backgroundGradientFrom: colors.card,
+                          backgroundGradientTo: colors.card,
+                          color: (opacity = 1) => `rgba(${60}, 60, 70, ${opacity})`,
+                          barPercentage: 0.6,
+                          decimalPlaces: 0,
+                        }}
+                        showValuesOnTopOfBars={!isSmallPhone}
+                        fromZero
+                        style={{ borderRadius: 16, paddingRight: 30 }}
+                      />
+                    )}
+                  </View>
+                ) : (
+                  <View style={styles.noDataBox}>
+                    <MaterialIcon name="bar-chart" size={40} color={colors.border} />
+                    <Text style={styles.noDataText}>No data to analyze</Text>
+                  </View>
                 )}
               </View>
-            ) : undefined
+
+              {/* --- RECENT LIST HEADER --- */}
+              <View style={styles.listHeader}>
+                <Text style={styles.sectionTitle}>Recent Transactions</Text>
+                <TouchableOpacity onPress={() => navigation.navigate('History')}>
+                  <Text style={styles.linkText}>See All</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          }
+          // --- COMPACT LIST ITEMS ---
+          renderItem={({ item }) => (
+            <View style={responsiveContainerStyle}>
+              <CompactTransactionRow
+                item={item}
+                onPress={() => navigation.navigate('EditEntry', { entry: item })}
+              />
+            </View>
+          )}
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <Text style={styles.emptyText}>No recent activity</Text>
+            </View>
           }
         />
       </SafeAreaView>
@@ -677,212 +685,227 @@ const HomeScreen = () => {
   );
 };
 
+export default HomeScreen;
+
 // --- STYLES ---
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
+  mainContainer: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   safeArea: { flex: 1 },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 99,
-    alignItems: 'center',
-    paddingTop: 200,
-    backgroundColor: 'rgba(248, 250, 252, 0.7)',
-  },
-
-  bootstrapSyncHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    padding: 6,
-    borderRadius: 8,
-    marginTop: 8,
-  },
-  bootstrapSyncHintText: { color: '#fff', marginLeft: 8, fontSize: 12 },
-
-  // Header
-  headerContainer: { paddingHorizontal: 20, paddingTop: 12 },
-  topBar: {
+  headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: spacing(3),
+    marginTop: spacing(2),
   },
-  userInfoRow: { flexDirection: 'row', alignItems: 'center' },
-  greetingText: { fontSize: 12, color: COLORS.textSub, fontWeight: '500' },
-  userName: { fontSize: 18, fontWeight: '700', color: COLORS.textMain },
-  menuBtn: {
-    padding: 8,
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  menuButton: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
-    backgroundColor: COLORS.card,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: colors.border,
   },
-
-  // Hero Card
-  heroCardShadow: {
-    width: '100%',
-    minHeight: 200,
+  greetingSub: { fontSize: 12, color: colors.muted, fontWeight: '600', textTransform: 'uppercase' },
+  greetingName: { fontSize: 18, color: colors.text, fontWeight: '800' },
+  profileBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  profileInitial: { fontSize: 18, fontWeight: '700', color: colors.primary },
+  heroContainer: {
+    height: 200,
     borderRadius: 24,
-    marginBottom: 24,
-    shadowColor: COLORS.primary,
+    overflow: 'hidden',
+    marginBottom: spacing(3),
+    shadowColor: colors.primary,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.22,
-    shadowRadius: 12,
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
     elevation: 8,
+    position: 'relative',
   },
-  heroCardSurface: { flex: 1, borderRadius: 24, overflow: 'hidden' },
-  cardInner: { flex: 1, padding: 20, justifyContent: 'space-between' },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  balanceLabel: { color: 'rgba(255,255,255,0.85)', fontSize: 13, fontWeight: '500' },
-  eyeBtn: { padding: 4 },
-  balanceRow: { flexDirection: 'row', alignItems: 'flex-start' },
-  currencySymbol: {
-    fontSize: 24,
-    color: 'rgba(255,255,255,0.8)',
+  heroGlow: {
+    position: 'absolute',
+    top: -50,
+    right: -50,
+    width: 200,
+    height: 200,
+    borderRadius: 100,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+  },
+  heroContent: { flex: 1, padding: 20, justifyContent: 'space-between' },
+  heroTopRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  glassPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+  },
+  glassPillText: { color: 'white', fontSize: 11, fontWeight: '700' },
+  balanceBlock: { alignItems: 'center', marginTop: 10 },
+  balanceLabel: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
     fontWeight: '600',
-    marginTop: 6,
-    marginRight: 2,
+    letterSpacing: 0.5,
+    marginBottom: 4,
   },
-  balanceAmount: { fontSize: 40, color: '#fff', fontWeight: '800' },
-
-  statsContainer: {
+  balanceAmount: { color: 'white', fontSize: 32, fontWeight: '800' },
+  heroStatsRow: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255,255,255,0.12)',
-    borderRadius: 18,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    marginTop: 'auto',
-  },
-  statItem: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  statIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.15)',
+    borderRadius: 16,
+    padding: 8,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  statLabel: { color: 'rgba(255,255,255,0.78)', fontSize: 11, fontWeight: '600' },
-  statValue: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  statDivider: { width: 1, backgroundColor: 'rgba(255,255,255,0.2)', marginHorizontal: 12 },
-
-  // Actions
-  actionGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginBottom: 24 },
-  actionCard: {
+  heroStat: {
     flex: 1,
-    height: 80,
-    borderRadius: 20,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: COLORS.card,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 3,
+    gap: 8,
   },
-  actionLabel: { fontSize: 12, fontWeight: '600', color: COLORS.textMain },
-
-  // Charts
-  chartCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 24,
-    padding: 20,
-    marginBottom: 24,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    elevation: 1,
+  heroStatIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  chartHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 20 },
-  chartToggles: { flexDirection: 'row', gap: 8 },
-  chartToggleBtn: { padding: 6, borderRadius: 8, backgroundColor: COLORS.background },
-  chartToggleBtnActive: { backgroundColor: '#DBEAFE' },
-  periodSwitch: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.background,
-    borderRadius: 10,
-    padding: 3,
-  },
-  periodBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  periodBtnActive: { backgroundColor: COLORS.card, elevation: 1 },
-  periodText: { fontSize: 11, fontWeight: '600', color: COLORS.textSub },
-  periodTextActive: { color: COLORS.primary },
-  chartBody: { alignItems: 'center', justifyContent: 'center', minHeight: 180 },
-  chartContainer: { alignItems: 'center', justifyContent: 'center' },
-  emptyChartBox: { alignItems: 'center', justifyContent: 'center', height: 180, gap: 10 },
-
-  // Pie & Rank
-  pieContainer: { alignItems: 'center', width: '100%' },
-  legendContainer: {
+  verticalDivider: { width: 1, height: '60%', backgroundColor: 'rgba(255,255,255,0.2)' },
+  statLabel: { color: 'rgba(255,255,255,0.7)', fontSize: 10 },
+  statValue: { color: 'white', fontSize: 14, fontWeight: '700' },
+  actionsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 12,
-    marginTop: 12,
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: spacing(3),
   },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  legendDot: { width: 8, height: 8, borderRadius: 4 },
-  legendText: { fontSize: 11, fontWeight: '500', color: COLORS.textSub },
-  rankContainer: { width: '100%' },
-  rankRow: { marginBottom: 16 },
-  rankHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
-  rankLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  rankDot: { width: 8, height: 8, borderRadius: 4 },
-  rankName: { fontSize: 13, fontWeight: '600', color: COLORS.textMain },
-  rankPercent: { fontSize: 12, fontWeight: '700', color: COLORS.textMain },
-  rankAmt: { fontSize: 12, color: COLORS.textSub },
-  progressBarBg: { height: 6, width: '100%', backgroundColor: COLORS.background, borderRadius: 3 },
-  progressBarFill: { height: '100%', borderRadius: 3 },
-
-  // Transactions
-  sectionHeader: {
+  actionBtn: { alignItems: 'center', gap: 6 },
+  actionIconBox: {
+    width: 54,
+    height: 54,
+    borderRadius: 18,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  actionIconBoxPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
+  actionLabel: { fontSize: 12, fontWeight: '600', color: colors.text },
+  highlightScroll: { paddingRight: 20, marginBottom: spacing(3), gap: 12 },
+  highlightCard: {
+    backgroundColor: colors.card,
+    borderRadius: 18,
+    padding: 12,
+    minWidth: 130,
+    borderWidth: 1,
+    borderColor: colors.border,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  highlightIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  highlightValue: { fontSize: 15, fontWeight: '700', color: colors.text },
+  highlightLabel: { fontSize: 11, color: colors.muted },
+  statsWidget: {
+    backgroundColor: colors.card,
+    borderRadius: 24,
+    padding: 16,
+    marginBottom: spacing(3),
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  widgetHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 16,
-    paddingHorizontal: 4,
+    flexWrap: 'wrap',
+    gap: 10,
   },
-  sectionTitle: { fontSize: 17, fontWeight: '700', color: COLORS.textMain },
-  seeAllBtn: { fontSize: 13, fontWeight: '600', color: COLORS.primary },
-  itemWrapper: { paddingHorizontal: 20 },
-  txnCard: {
+  widgetControls: { flexDirection: 'row', gap: 8 },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  chartContainer: { alignItems: 'center' },
+  rowCentered: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  customLegend: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginTop: 10,
+    justifyContent: 'center',
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontSize: 12, color: colors.text, maxWidth: 80 },
+  legendValue: { fontSize: 12, color: colors.muted, fontWeight: '600' },
+  noDataBox: { height: 150, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  noDataText: { color: colors.muted, fontSize: 13 },
+  listHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  linkText: { color: colors.primary, fontWeight: '600', fontSize: 13 },
+  compactRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.card,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 18,
-    marginBottom: 12,
+    backgroundColor: colors.card,
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 8,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: colors.border,
   },
-  txnIconBox: {
-    width: 42,
-    height: 42,
+  compactIcon: {
+    width: 40,
+    height: 40,
     borderRadius: 14,
-    justifyContent: 'center',
     alignItems: 'center',
-    marginRight: 14,
+    justifyContent: 'center',
+    marginRight: 12,
   },
-  txnContent: { flex: 1 },
-  txnTitle: { fontSize: 15, fontWeight: '600', color: COLORS.textMain, marginBottom: 2 },
-  txnSubtitle: { fontSize: 12, color: COLORS.textSub },
-  txnRight: { alignItems: 'flex-end' },
-  txnAmount: { fontSize: 15, fontWeight: '700', marginBottom: 2 },
-  txnDate: { fontSize: 11, color: COLORS.textSub },
-
-  // Empty
-  emptyList: { alignItems: 'center', padding: 40, gap: 10 },
-  emptyText: { color: COLORS.textSub, fontSize: 14 },
-  emptyBtn: {
-    marginTop: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    backgroundColor: COLORS.primary,
-    borderRadius: 20,
-  },
-  emptyBtnText: { color: '#fff', fontWeight: '600' },
+  compactContent: { flex: 1 },
+  compactTitle: { fontSize: 14, fontWeight: '600', color: colors.text, marginBottom: 2 },
+  compactDate: { fontSize: 11, color: colors.muted },
+  compactAmount: { fontSize: 14, fontWeight: '700' },
+  emptyState: { alignItems: 'center', marginTop: 20 },
+  emptyText: { color: colors.muted },
 });
-
-export default HomeScreen;

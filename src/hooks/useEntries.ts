@@ -1,146 +1,275 @@
-import { useEffect, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toLocalEntry, type LocalEntry } from '../db/entries';
-import { getSession } from '../db/session';
+import React from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  addTransaction,
-  deleteTransaction,
-  getTransactionsByUser,
-  updateTransaction,
-} from '../db/transactions';
-import { scheduleSync } from '../services/syncManager';
-import { getIsSigningOut } from '../utils/authBoundary';
+  getEntries,
+  addLocalEntry,
+  LocalEntry,
+  updateLocalEntry,
+  markEntryDeleted,
+} from '../db/entries';
 import { subscribeEntries } from '../utils/dbEvents';
-import { supportsLedgerCurrency } from '../utils/financePreferences';
-import { toCanonical } from '../utils/transactionType';
-import { uuidv4 } from '../utils/uuid';
-import { useAuth } from './useAuth';
+import { getSession, saveSession } from '../db/session';
+import { ensureCategory, DEFAULT_CATEGORY } from '../constants/categories';
+import { syncBothWays } from '../services/syncManager';
 
-type AddEntry = Pick<LocalEntry, 'type' | 'amount'> &
-  Partial<
-    Pick<
-      LocalEntry,
-      'amount_minor' | 'amount_scale' | 'category_id' | 'category' | 'note' | 'date' | 'currency'
-    >
-  > & {
-    local_id?: string;
+/* ----------------------------------------------------------
+   Helpers
+---------------------------------------------------------- */
+
+// Resolve an effective user ID (explicit → session → guest)
+const resolveUserId = async (passedId?: string | null): Promise<string> => {
+  if (passedId) return passedId;
+
+  const s = await getSession();
+  if (s?.id) return s.id;
+
+  // Create guest session
+  const guestId = `guest_${Date.now()}`;
+  try {
+    await saveSession(guestId, 'Guest', '');
+  } catch {}
+  return guestId;
+};
+
+// Normalize any date input
+const normalizeDate = (raw: any, fallback: string) => {
+  if (!raw) return fallback;
+  if (raw instanceof Date) return raw.toISOString();
+  return String(raw);
+};
+
+// Build optimistic entry
+const makeOptimisticEntry = (entry: any, sid: string) => {
+  const now = new Date().toISOString();
+  const effectiveDate = normalizeDate(entry.date, now);
+  return {
+    local_id: entry.local_id || `tmp_${Date.now()}`,
+    remote_id: entry.remote_id || null,
+    user_id: sid,
+    type: entry.type || 'out',
+    amount: entry.amount || 0,
+    category: ensureCategory(entry.category || DEFAULT_CATEGORY),
+    note: entry.note || null,
+    date: effectiveDate,
+    currency: entry.currency || 'INR',
+    created_at: effectiveDate,
+    updated_at: now,
   };
-type Updates = Partial<Omit<LocalEntry, 'date'>> & { date?: string | Date | null };
+};
 
-function isoDate(value: string | Date) {
-  const date = value instanceof Date ? value : new Date(value);
-  if (!Number.isFinite(date.getTime())) throw new Error('Enter a valid transaction date.');
-  return date.toISOString();
-}
+/* ----------------------------------------------------------
+   Main Hook
+---------------------------------------------------------- */
+export const useEntries = (userId?: string | null) => {
+  const queryClient = useQueryClient();
 
-export function useEntries(userId?: string | null) {
-  const { user, loading } = useAuth();
-  const owner = user?.id && (userId === undefined || userId === user.id) ? user.id : null;
-  const activeOwner = useRef(owner);
-  activeOwner.current = owner;
-  const client = useQueryClient();
-  const key = ['entries', owner] as const;
+  const syncKickRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  async function verifyOwner() {
-    if (!owner || activeOwner.current !== owner || getIsSigningOut())
-      throw new Error('Open your account first.');
-    const current = await getSession();
-    if (
-      activeOwner.current !== owner ||
-      getIsSigningOut() ||
-      current?.id !== owner ||
-      current?.clerk_id !== user?.clerk_id
-    ) {
-      throw new Error('Your account changed. Reopen this screen to continue.');
-    }
-    return owner;
-  }
+  const requestSync = React.useCallback(() => {
+    try {
+      if (syncKickRef.current) clearTimeout(syncKickRef.current);
+      syncKickRef.current = setTimeout(() => {
+        syncKickRef.current = null;
+        syncBothWays().catch((err) => {
+          console.warn('Background sync after mutation failed', err);
+        });
+      }, 400);
+    } catch (e) {}
+  }, [syncBothWays]);
 
-  const ledger = useQuery({
-    queryKey: key,
-    queryFn: async () => (await getTransactionsByUser(await verifyOwner())).map(toLocalEntry),
-    enabled: !!owner,
-    networkMode: 'always',
+  React.useEffect(() => {
+    return () => {
+      if (syncKickRef.current) clearTimeout(syncKickRef.current);
+    };
+  }, []);
+
+  /* ---------------------- Fetch entries ---------------------- */
+  const {
+    data: entries,
+    isLoading,
+    refetch,
+  } = useQuery<LocalEntry[], Error>({
+    queryKey: ['entries', userId],
+    queryFn: async () => {
+      if (!userId) return [] as LocalEntry[];
+      return await getEntries(userId);
+    },
+    enabled: !!userId,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
-  });
+    // keepPreviousData isn't recognized by some installed @tanstack/react-query types
+    // in older versions; cast to any to avoid type incompatibility while preserving runtime behavior.
+    keepPreviousData: true,
+  } as any);
 
-  useEffect(() => {
-    if (!owner) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = subscribeEntries(() => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        void client.invalidateQueries({ queryKey: ['entries', owner] });
-      }, 160);
+  // Keep query data fresh when DB is mutated by background syncs or other processes.
+  React.useEffect(() => {
+    const unsub = subscribeEntries(() => {
+      try {
+        refetch();
+      } catch (e) {}
     });
-    return () => {
-      unsubscribe();
-      clearTimeout(timer);
-    };
-  }, [client, owner]);
+    return () => unsub();
+  }, [refetch]);
 
-  async function committed() {
-    await client.invalidateQueries({ queryKey: key });
-    if (activeOwner.current === owner && !getIsSigningOut()) {
-      void scheduleSync({ source: 'auto' }).catch(() => {});
-    }
-  }
+  /* ----------------------------------------------------------
+     ADD ENTRY
+  ---------------------------------------------------------- */
+  const addEntryMutation = useMutation({
+    mutationFn: async (
+      entry: Omit<LocalEntry, 'is_synced' | 'user_id' | 'created_at' | 'updated_at'>
+    ) => {
+      const sid = await resolveUserId(userId);
+      const now = new Date().toISOString();
 
-  const create = useMutation({
-    networkMode: 'always',
-    mutationFn: async (entry: AddEntry) => {
-      const ownerId = await verifyOwner();
-      const currency = entry.currency || 'INR';
-      if (!supportsLedgerCurrency(currency)) throw new Error('Select a supported currency.');
-      return addTransaction({
-        id: entry.local_id && /^[\da-f-]{36}$/i.test(entry.local_id) ? entry.local_id : uuidv4(),
-        user_id: ownerId,
-        type: toCanonical(entry.type),
-        amount: entry.amount,
-        amount_minor: entry.amount_minor,
-        amount_scale: entry.amount_scale,
-        category: entry.category,
-        category_id: entry.category_id,
-        currency,
-        note: entry.note,
-        date: entry.date == null ? undefined : isoDate(entry.date),
-      });
+      const created = normalizeDate((entry as any).date || (entry as any).created_at, now);
+
+      const newEntry = {
+        ...entry,
+        category: ensureCategory(entry.category),
+        user_id: sid,
+        date: created,
+        created_at: created,
+        updated_at: now,
+      };
+
+      return await addLocalEntry(newEntry);
     },
-    onSuccess: committed,
-  });
-  const edit = useMutation({
-    networkMode: 'always',
-    mutationFn: async ({ local_id, updates }: { local_id: string; updates: Updates }) => {
-      await updateTransaction({
-        id: local_id,
-        user_id: await verifyOwner(),
-        amount: updates.amount,
-        amount_minor: updates.amount_minor,
-        amount_scale: updates.amount_scale,
-        type: updates.type === undefined ? undefined : toCanonical(updates.type),
-        category: updates.category,
-        category_id: updates.category_id,
-        note: updates.note,
-        date: updates.date == null ? undefined : isoDate(updates.date),
-        updated_at: typeof updates.updated_at === 'number' ? updates.updated_at : undefined,
-      });
+
+    onMutate: async (entry) => {
+      const sid = await resolveUserId(userId);
+      const key = ['entries', sid];
+
+      await queryClient.cancelQueries({ queryKey: key });
+
+      const previous = queryClient.getQueryData<any[]>(key) || [];
+      const optimistic = makeOptimisticEntry(entry, sid);
+
+      queryClient.setQueryData(key, [optimistic, ...previous]);
+
+      return { key, previous };
     },
-    onSuccess: committed,
+
+    onError: (_err, _vars, ctx) => {
+      const c = ctx as any;
+      if (c?.key) {
+        queryClient.setQueryData(c.key, c.previous);
+      }
+    },
+
+    onSettled: async () => {
+      const sid = await resolveUserId(userId);
+      queryClient.invalidateQueries({ queryKey: ['entries', sid] });
+      requestSync();
+    },
   });
-  const remove = useMutation({
-    networkMode: 'always',
-    mutationFn: async (id: string) => deleteTransaction(id, await verifyOwner()),
-    onSuccess: committed,
+
+  /* ----------------------------------------------------------
+     UPDATE ENTRY
+  ---------------------------------------------------------- */
+  const updateEntryMutation = useMutation({
+    mutationFn: async ({
+      local_id,
+      updates,
+    }: {
+      local_id: string;
+      updates: Partial<LocalEntry & { date?: string | Date | null }>;
+    }) => {
+      if (!local_id) throw new Error('local_id required');
+
+      const dateVal =
+        updates.date !== undefined ? normalizeDate(updates.date, null as any) : undefined;
+
+      await updateLocalEntry(local_id, {
+        ...updates,
+        category: updates.category !== undefined ? ensureCategory(updates.category) : undefined,
+        date: dateVal,
+      } as any);
+    },
+
+    onMutate: async ({ local_id, updates }) => {
+      const sid = await resolveUserId(userId);
+      const key = ['entries', sid];
+
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<any[]>(key) || [];
+
+      const now = new Date().toISOString();
+
+      const next = previous.map((item) =>
+        item.local_id === local_id
+          ? {
+              ...item,
+              ...updates,
+              category:
+                updates.category !== undefined ? ensureCategory(updates.category) : item.category,
+              updated_at: now,
+            }
+          : item
+      );
+
+      queryClient.setQueryData(key, next);
+      return { key, previous };
+    },
+
+    onError: (_err, _vars, ctx) => {
+      const c = ctx as any;
+      if (c?.key) {
+        queryClient.setQueryData(c.key, c.previous);
+      }
+    },
+
+    onSettled: async () => {
+      const sid = await resolveUserId(userId);
+      queryClient.invalidateQueries({ queryKey: ['entries', sid] });
+      requestSync();
+    },
   });
+
+  /* ----------------------------------------------------------
+     DELETE ENTRY
+  ---------------------------------------------------------- */
+  const deleteEntryMutation = useMutation({
+    mutationFn: async (local_id: string) => {
+      if (!local_id) throw new Error('local_id required');
+      await markEntryDeleted(local_id);
+    },
+
+    onMutate: async (local_id: string) => {
+      const sid = await resolveUserId(userId);
+      const key = ['entries', sid];
+
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<any[]>(key) || [];
+
+      const next = previous.filter((it) => it.local_id !== local_id);
+      queryClient.setQueryData(key, next);
+
+      return { key, previous };
+    },
+
+    onError: (_err, _vars, ctx) => {
+      const c = ctx as any;
+      if (c?.key) {
+        queryClient.setQueryData(c.key, c.previous);
+      }
+    },
+
+    onSettled: async () => {
+      const sid = await resolveUserId(userId);
+      queryClient.invalidateQueries({ queryKey: ['entries', sid] });
+      requestSync();
+    },
+  });
+
   return {
-    entries: owner ? ledger.data : undefined,
-    error: ledger.error,
-    isLoading: loading || ledger.isLoading,
-    isRefetching: ledger.isRefetching,
-    refetch: ledger.refetch,
-    addEntry: create.mutateAsync,
-    updateEntry: edit.mutateAsync,
-    deleteEntry: remove.mutateAsync,
+    entries: entries as LocalEntry[] | undefined,
+    isLoading,
+    addEntry: addEntryMutation.mutateAsync,
+    updateEntry: updateEntryMutation.mutateAsync,
+    deleteEntry: deleteEntryMutation.mutateAsync,
+    refetch,
   };
-}
+};
+
+// (No-op) helper exports removed — subscription is wired directly inside `useEntries`.

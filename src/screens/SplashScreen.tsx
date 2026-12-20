@@ -1,140 +1,393 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  ActivityIndicator,
-  Animated,
+  View,
+  StyleSheet,
+  useWindowDimensions,
   Image,
   StatusBar,
-  StyleSheet,
   Text,
-  View,
-  useWindowDimensions,
+  Animated,
+  Easing,
+  Platform,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import NetInfo from '@react-native-community/netinfo';
-import { useAuth } from '@clerk/expo';
 import { RootStackParamList } from '../types/navigation';
 import { getSession } from '../db/session';
-import { hasCompletedOnboarding } from '../utils/onboarding';
-import { colors } from '../utils/design';
+import { colors, shadows } from '../utils/design';
+import MaterialIcon from '@expo/vector-icons/MaterialIcons';
+import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const bounded = async <T,>(task: Promise<T>, ms: number, fallback: T): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      task.catch(() => fallback),
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(fallback), ms);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-};
+type SplashNavProp = NativeStackNavigationProp<RootStackParamList, 'Splash'>;
 
-export default function SplashScreen() {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const auth = useAuth();
-  const authRef = useRef(auth);
-  authRef.current = auth;
+const MIN_SPLASH_TIME_MS = 2000; // Increased slightly for animation enjoyment
+const MAX_SPLASH_WAIT_MS = 8000;
+
+const SplashScreen = () => {
+  const navigation = useNavigation<SplashNavProp>();
   const { width, height } = useWindowDimensions();
-  const opacity = useRef(new Animated.Value(0)).current;
+  const insets = useSafeAreaInsets(); // CRITICAL: Handles Android Gestures/Notches
+
+  // --- ANIMATION VALUES ---
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const scaleAnim = useRef(new Animated.Value(0.8)).current;
+  const slideAnim = useRef(new Animated.Value(50)).current;
+  const textSlideAnim = useRef(new Animated.Value(20)).current;
+  const progressAnim = useRef(new Animated.Value(0)).current;
+
+  // Background "Breathing" Animation
+  const orbPulse = useRef(new Animated.Value(1)).current;
+  const orbTranslate = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const animation = Animated.timing(opacity, {
-      toValue: 1,
-      duration: 220,
-      useNativeDriver: true,
-      isInteraction: false,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [opacity]);
+    // 1. Background Ambient Animation (Loops forever)
+    Animated.loop(
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(orbPulse, { toValue: 1.2, duration: 4000, useNativeDriver: true }),
+          Animated.timing(orbPulse, { toValue: 1, duration: 4000, useNativeDriver: true }),
+        ]),
+        Animated.sequence([
+          Animated.timing(orbTranslate, {
+            toValue: 15,
+            duration: 5000,
+            easing: Easing.sin,
+            useNativeDriver: true,
+          }),
+          Animated.timing(orbTranslate, {
+            toValue: 0,
+            duration: 5000,
+            easing: Easing.sin,
+            useNativeDriver: true,
+          }),
+        ]),
+      ])
+    ).start();
 
-  useEffect(() => {
-    let active = true;
-    const init = async () => {
-      const [session, onboarded, network] = await Promise.all([
-        bounded(getSession(), 3000, null),
-        bounded(hasCompletedOnboarding(), 2000, false),
-        bounded(NetInfo.fetch(), 2000, null),
-      ]);
-      if (!active) return;
-      const offline = network?.isConnected === false || network?.isInternetReachable === false;
+    // 2. Entrance Sequence
+    Animated.parallel([
+      // Logo Entrance
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 800,
+        useNativeDriver: true,
+        easing: Easing.out(Easing.quad),
+      }),
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        friction: 7,
+        tension: 40,
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 800,
+        useNativeDriver: true,
+        easing: Easing.out(Easing.back(1.5)),
+      }),
+      // Text Staggered Entrance (slightly delayed)
+      Animated.sequence([
+        Animated.delay(300),
+        Animated.spring(textSlideAnim, {
+          toValue: 0,
+          friction: 8,
+          useNativeDriver: true,
+        }),
+      ]),
+      // Progress Bar
+      Animated.timing(progressAnim, {
+        toValue: 1,
+        duration: 1800,
+        useNativeDriver: false,
+      }),
+    ]).start();
 
-      // Observe current authentication state rather than a stale render closure.
-      const deadline = Date.now() + 5000;
-      while (!offline && !authRef.current.isLoaded && active && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+    // 3. Logic & Navigation
+    const startedAt = Date.now();
+    let hasNavigated = false;
+    const timeoutIds: Array<ReturnType<typeof setTimeout>> = [];
+
+    const runNavigation = (route: 'Auth' | 'Main') => {
+      if (!hasNavigated) {
+        hasNavigated = true;
+
+        // Exit Animation
+        Animated.parallel([
+          Animated.timing(fadeAnim, { toValue: 0, duration: 300, useNativeDriver: true }),
+          Animated.timing(scaleAnim, { toValue: 1.1, duration: 300, useNativeDriver: true }),
+        ]).start(() => {
+          navigation.replace(route);
+        });
       }
-      if (!active) return;
-      const current = authRef.current;
-      const matchingSession =
-        session && (!session.clerk_id || !current.userId || session.clerk_id === current.userId);
-      const canContinue = matchingSession && (offline || (current.isLoaded && current.isSignedIn));
-      const route = canContinue ? 'Announcement' : session || onboarded ? 'Auth' : 'Onboarding';
-      navigation.reset({ index: 0, routes: [{ name: route }] });
     };
-    void init().catch(() => {
-      if (active) navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
-    });
-    return () => {
-      active = false;
-    };
-  }, [navigation]);
 
-  const size = Math.min(108, Math.min(width, height) * 0.28);
+    const checkSessionAndNavigate = async () => {
+      try {
+        const session = await getSession();
+        const elapsed = Date.now() - startedAt;
+        const delay = Math.max(0, MIN_SPLASH_TIME_MS - elapsed);
+
+        timeoutIds.push(
+          setTimeout(() => {
+            runNavigation(session ? 'Main' : 'Auth');
+          }, delay)
+        );
+      } catch (e) {
+        runNavigation('Auth');
+      }
+    };
+
+    checkSessionAndNavigate();
+    timeoutIds.push(setTimeout(() => runNavigation('Auth'), MAX_SPLASH_WAIT_MS));
+
+    return () => timeoutIds.forEach(clearTimeout);
+  }, []);
+
+  const progressWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0%', '100%'],
+  });
+
+  // Dynamic Sizing based on screen width
+  const logoSize = Math.min(width * 0.35, 150); // 35% of width, max 150px
+  const footerBottom = Math.max(insets.bottom + 20, 30); // Dynamic bottom padding
+
   return (
-    <SafeAreaView style={styles.screen}>
-      <StatusBar barStyle="dark-content" />
-      <View style={styles.topAccent} />
-      <Animated.View style={[styles.content, { opacity }]}>
-        <View style={[styles.logoBox, { width: size + 24, height: size + 24 }]}>
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+
+      {/* BACKGROUND SVG */}
+      <Svg style={StyleSheet.absoluteFill}>
+        <Defs>
+          <LinearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0%" stopColor={colors.background} stopOpacity={1} />
+            <Stop offset="100%" stopColor="#Eef2ff" stopOpacity={1} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#bg)" />
+      </Svg>
+
+      {/* ANIMATED BACKGROUND ORBS */}
+      <Animated.View
+        style={[
+          styles.orb,
+          {
+            top: -height * 0.1,
+            right: -width * 0.1,
+            backgroundColor: `${colors.primary}15`,
+            transform: [{ scale: orbPulse }, { translateY: orbTranslate }],
+          },
+        ]}
+      />
+      <Animated.View
+        style={[
+          styles.orb,
+          {
+            bottom: -height * 0.1,
+            left: -width * 0.1,
+            backgroundColor: `${colors.secondary}15`,
+            transform: [{ scale: orbPulse }, { translateY: Animated.multiply(orbTranslate, -1) }],
+          },
+        ]}
+      />
+
+      {/* MAIN CONTENT CENTER */}
+      <View style={styles.centerContent}>
+        {/* LOGO */}
+        <Animated.View
+          style={[
+            styles.logoWrapper,
+            {
+              width: logoSize,
+              height: logoSize,
+              borderRadius: logoSize * 0.25,
+              opacity: fadeAnim,
+              transform: [{ scale: scaleAnim }, { translateY: slideAnim }],
+            },
+          ]}
+        >
           <Image
             source={require('../../assets/splash-icon.png')}
-            style={{ width: size, height: size }}
-            resizeMode="contain"
+            style={[styles.logo, { borderRadius: logoSize * 0.25 }]}
+            resizeMode="cover"
           />
+        </Animated.View>
+
+        {/* APP NAME & TAGLINE */}
+        <Animated.View
+          style={{
+            opacity: fadeAnim,
+            transform: [{ translateY: textSlideAnim }],
+            alignItems: 'center',
+          }}
+        >
+          <Text style={[styles.appName, { fontSize: Math.min(width * 0.1, 40) }]}>DhanDiary</Text>
+          <Text style={styles.tagline}>Intelligent Finance Tracker</Text>
+        </Animated.View>
+
+        {/* PROGRESS BAR */}
+        <View style={styles.progressTrack}>
+          <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
         </View>
-        <Text accessibilityRole="header" style={styles.title}>
-          DhanDiary
+      </View>
+
+      {/* FOOTER BADGES - Safe Area Aware */}
+      <Animated.View
+        style={[
+          styles.footer,
+          {
+            opacity: fadeAnim,
+            bottom: footerBottom,
+          },
+        ]}
+      >
+        <View style={styles.badgeRow}>
+          <View style={styles.badge}>
+            <MaterialIcon name="bolt" size={16} color={colors.accentOrange || '#F59E0B'} />
+            <Text style={styles.badgeText}>Instant Sync</Text>
+          </View>
+          <View style={styles.divider} />
+          <View style={styles.badge}>
+            <MaterialIcon name="lock" size={16} color={colors.primary} />
+            <Text style={styles.badgeText}>Encrypted</Text>
+          </View>
+        </View>
+
+        <Text style={styles.powered}>
+          Powered by <Text style={styles.brand}>EllowDigital</Text>
         </Text>
-        <Text style={styles.subtitle}>Your money, clearly organized.</Text>
-        <View style={styles.loading}>
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={styles.loadingText} accessibilityLiveRegion="polite">
-            Getting your workspace ready
-          </Text>
-        </View>
       </Animated.View>
-      <Text style={styles.footer}>EllowDigital · Personal finance</Text>
-    </SafeAreaView>
+    </View>
   );
-}
+};
+
+export default SplashScreen;
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background, justifyContent: 'center' },
-  topAccent: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 6,
-    backgroundColor: colors.primary,
+  container: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background,
+    overflow: 'hidden', // Ensures orbs don't cause scrollbars
   },
-  content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
-  logoBox: {
-    borderRadius: 28,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
+  centerContent: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+    width: '100%',
+    paddingHorizontal: 20,
+  },
+
+  /* LOGO */
+  logoWrapper: {
+    marginBottom: 30,
+    backgroundColor: 'white',
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 15 },
+    shadowOpacity: 0.25,
+    shadowRadius: 30,
+    elevation: 12, // High elevation for Android depth
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { fontSize: 34, fontWeight: '800', color: colors.text, letterSpacing: -1 },
-  subtitle: { fontSize: 16, color: colors.muted, textAlign: 'center' },
-  loading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 20 },
-  loadingText: { color: colors.muted, fontSize: 13 },
-  footer: { textAlign: 'center', color: colors.muted, fontSize: 12, padding: 16 },
+  logo: {
+    width: '100%',
+    height: '100%',
+  },
+
+  /* TYPOGRAPHY */
+  appName: {
+    fontWeight: '800',
+    color: colors.text,
+    textAlign: 'center',
+    letterSpacing: -1,
+    includeFontPadding: false, // Fix vertical alignment on Android
+  },
+  tagline: {
+    fontSize: 16,
+    color: colors.muted || '#666',
+    marginTop: 8,
+    textAlign: 'center',
+    fontWeight: '500',
+    letterSpacing: 0.5,
+  },
+
+  /* PROGRESS */
+  progressTrack: {
+    width: '50%', // Responsive width
+    maxWidth: 200,
+    height: 4,
+    borderRadius: 2,
+    marginTop: 45,
+    backgroundColor: 'rgba(0,0,0,0.06)',
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: colors.primary,
+    borderRadius: 2,
+  },
+
+  /* DECORATION */
+  orb: {
+    position: 'absolute',
+    width: 350,
+    height: 350,
+    borderRadius: 175,
+  },
+
+  /* FOOTER */
+  footer: {
+    position: 'absolute',
+    alignItems: 'center',
+    width: '100%',
+    paddingHorizontal: 20,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.9)', // Slight glass effect
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 30,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,1)',
+    shadowColor: '#000',
+    shadowOffset: {
+      width: 0,
+      height: 4,
+    },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  badgeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  divider: {
+    width: 1,
+    height: 14,
+    backgroundColor: colors.border || '#E5E7EB',
+    marginHorizontal: 16,
+  },
+  powered: {
+    fontSize: 12,
+    color: colors.muted || '#888',
+    opacity: 0.8,
+  },
+  brand: {
+    fontWeight: '700',
+    color: colors.text,
+  },
 });

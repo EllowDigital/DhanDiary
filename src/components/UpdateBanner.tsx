@@ -1,25 +1,30 @@
 import React, { useEffect } from 'react';
-import { StyleSheet, Text, View, Pressable } from 'react-native';
-import Animated, { FadeInUp, FadeOutUp, Layout } from 'react-native-reanimated';
+import { StyleSheet, Text, View, TouchableOpacity, Pressable } from 'react-native';
+import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
-import { colors, shadows, spacing } from '../utils/design';
-
-const BORDER_RADIUS = 16;
+// --- Mock Colors (Replace with your '../utils/design') ---
+const colors = {
+  backgroundDark: '#1F2937', // Dark Grey/Black for contrast
+  textLight: '#F9FAFB',
+  textMuted: '#9CA3AF',
+  primary: '#10B981', // Green for update action
+  white: '#FFFFFF',
+};
 
 type Props = {
   visible: boolean;
   message?: string;
-  duration?: number;
+  duration?: number; // ms
   onPress?: () => void;
   onClose?: () => void;
 };
 
 const UpdateBanner: React.FC<Props> = ({
   visible,
-  message = 'Tap to install the latest version',
-  duration = 6000,
+  message,
+  duration = 6000, // Increased default slightly for readability
   onPress,
   onClose,
 }) => {
@@ -27,16 +32,16 @@ const UpdateBanner: React.FC<Props> = ({
 
   // Auto-dismiss logic
   useEffect(() => {
-    let timeoutRef: ReturnType<typeof setTimeout> | null = null;
-
+    let timeoutRef: ReturnType<typeof setTimeout> | undefined;
     if (visible && duration > 0) {
       timeoutRef = setTimeout(() => {
-        if (onClose) onClose();
+        onClose?.();
       }, duration);
     }
-
     return () => {
-      if (timeoutRef !== null) clearTimeout(timeoutRef as any);
+      if (timeoutRef) {
+        clearTimeout(timeoutRef);
+      }
     };
   }, [visible, duration, onClose]);
 
@@ -44,129 +49,101 @@ const UpdateBanner: React.FC<Props> = ({
 
   return (
     <Animated.View
-      entering={FadeInUp.springify().damping(16).stiffness(150)}
-      exiting={FadeOutUp.duration(200)}
-      layout={Layout.springify()}
+      entering={FadeInUp.springify().damping(15)}
+      exiting={FadeOutUp}
       style={[
-        styles.absoluteContainer,
-        { top: insets.top + 8 }, // Dynamic safe area spacing
+        styles.container,
+        { top: insets.top + 8 }, // Respect Safe Area + padding
       ]}
     >
-      <Pressable
-        onPress={onPress}
-        style={({ pressed }) => [
-          styles.banner,
-          pressed && styles.bannerPressed, // Visual feedback on press
-        ]}
-        accessibilityRole="button"
-        accessibilityLabel="Update available. Tap to update."
-      >
-        {/* Icon */}
-        <View style={styles.iconWrapper}>
-          <MaterialCommunityIcons
-            name="arrow-up-bold-circle-outline"
-            size={24}
-            color={colors.primary}
-          />
+      <TouchableOpacity style={styles.banner} activeOpacity={0.9} onPress={onPress}>
+        {/* Left Icon */}
+        <View style={styles.iconContainer}>
+          <MaterialCommunityIcons name="cloud-download-outline" size={24} color={colors.primary} />
         </View>
 
         {/* Text Content */}
-        <View style={styles.textContainer}>
+        <View style={styles.content}>
           <Text style={styles.title}>Update Available</Text>
-          <Text style={styles.message} numberOfLines={1} ellipsizeMode="tail">
-            {message}
+          <Text style={styles.subtitle} numberOfLines={1}>
+            {message || 'Tap to install the latest version'}
           </Text>
         </View>
 
-        {/* CTA "Button" (Visual only, part of the main pressable) */}
-        <View style={styles.ctaBadge}>
-          <Text style={styles.ctaText}>UPDATE</Text>
+        {/* Action Button */}
+        <View style={styles.actionButton}>
+          <Text style={styles.actionText}>Update</Text>
         </View>
 
-        {/* Close Button (Separate Hit Zone) */}
+        {/* Close Button (Optional) */}
         {onClose && (
-          <Pressable
-            onPress={(e) => {
-              // Stop event from bubbling to the main "Update" action
-              e.stopPropagation();
-              onClose();
-            }}
-            hitSlop={12}
-            style={({ pressed }) => [styles.closeButton, pressed && { opacity: 0.5 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss update notification"
-          >
-            <MaterialCommunityIcons name="close" size={20} color={colors.muted} />
+          <Pressable onPress={onClose} hitSlop={12} style={styles.closeBtn}>
+            <MaterialCommunityIcons name="close" size={18} color={colors.textMuted} />
           </Pressable>
         )}
-      </Pressable>
+      </TouchableOpacity>
     </Animated.View>
   );
 };
 
 const styles = StyleSheet.create({
-  absoluteContainer: {
+  container: {
     position: 'absolute',
-    left: spacing(2),
-    right: spacing(2),
-    zIndex: 9999, // Ensure it floats above everything
+    left: 16,
+    right: 16,
+    zIndex: 9999,
   },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.card,
-    borderRadius: BORDER_RADIUS,
-    padding: spacing(1.5),
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...shadows.medium,
+    backgroundColor: colors.backgroundDark,
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+
+    // High-end Shadow
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
   },
-  bannerPressed: {
-    transform: [{ scale: 0.98 }], // Micro-interaction squeeze
-    opacity: 0.95,
+  iconContainer: {
+    marginRight: 12,
+    backgroundColor: 'rgba(16, 185, 129, 0.1)', // Very subtle green bg
+    padding: 8,
+    borderRadius: 12,
   },
-  iconWrapper: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.primarySoft,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: spacing(1.5),
-  },
-  textContainer: {
-    flex: 1, // Takes up remaining space
-    justifyContent: 'center',
-    marginRight: spacing(1),
+  content: {
+    flex: 1,
+    marginRight: 8,
   },
   title: {
-    color: colors.text,
+    color: colors.textLight,
     fontWeight: '700',
     fontSize: 14,
     marginBottom: 2,
-    letterSpacing: 0.3,
   },
-  message: {
-    color: colors.muted,
+  subtitle: {
+    color: colors.textMuted,
     fontSize: 12,
     fontWeight: '500',
   },
-  ctaBadge: {
+  actionButton: {
     backgroundColor: colors.primary,
     paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    marginRight: spacing(1),
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    marginRight: 8,
   },
-  ctaText: {
+  actionText: {
     color: colors.white,
-    fontSize: 10,
-    fontWeight: '800',
-    textTransform: 'uppercase',
+    fontSize: 12,
+    fontWeight: '700',
   },
-  closeButton: {
-    padding: 4,
-    marginLeft: 2,
+  closeBtn: {
+    marginLeft: 4,
+    opacity: 0.8,
   },
 });
 
