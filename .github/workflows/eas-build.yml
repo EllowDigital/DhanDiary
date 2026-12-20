@@ -1,3 +1,4 @@
+
 name: EAS Build APK
 
 on:
@@ -10,21 +11,26 @@ permissions:
 
 jobs:
   build-apk:
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.deleted && github.event.before != github.event.after && github.run_attempt == 1 }}
+    name: Production Android APK
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && !github.event.deleted
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout pushed commit
+      - name: Checkout master commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Set up Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '24.x'
+          node-version: 22
           cache: npm
+
+      - name: Install dependencies
+        run: npm ci
 
       - name: Verify release version
         run: npm run check:version
@@ -36,9 +42,6 @@ jobs:
       - name: Install EAS CLI
         run: npm install -g eas-cli
 
-      - name: Install dependencies
-        run: npm ci
-
       - name: Build Android APK on Expo EAS
         env:
           EXPO_TOKEN: ${{ secrets.EAS_TOKEN }}
@@ -47,6 +50,7 @@ jobs:
             echo "::error::Missing GitHub Actions secret EAS_TOKEN"
             exit 1
           fi
+
           eas build --platform android --profile production --non-interactive
 
       - name: Done message
