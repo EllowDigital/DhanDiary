@@ -3,7 +3,7 @@ import { currencyScale } from './money';
 
 // Fetch a public, unfiltered feed. No account, currencies, transaction dates or
 // amounts leave the device. CSV keeps all published decimal digits intact.
-export const RATE_SOURCE = 'https://api.frankfurter.dev/v2/rates.csv';
+export const RATE_SOURCE = 'https://api.frankfurter.dev/v2/rates.csv?base=eur';
 const CACHE_KEY = 'fx.frankfurter.v2.eur';
 const DAY = 86_400_000;
 export const REFRESH_AFTER = 6 * 3_600_000;

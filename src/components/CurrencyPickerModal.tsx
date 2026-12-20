@@ -1,46 +1,62 @@
 import React from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, Text } from '@rneui/themed';
+import { StyleSheet, Text } from 'react-native';
+import { COUNTRIES, countryFlag, currencySymbol, SUPPORTED_CURRENCIES } from '../utils/financePreferences';
+import { colors } from '../utils/design';
+import { FinanceSheet, SearchList } from './FinanceSheet';
 
 type Props = {
   visible: boolean;
-  currency: string;
+  title?: string;
+  busy?: boolean;
   onClose: () => void;
+  onSelect: (code: string) => void;
 };
 
-// Do not allow foreign-currency writes before all ledger totals and sync paths support them.
-export default function CurrencyPickerModal({ visible, currency, onClose }: Props) {
+export default function CurrencyPickerModal({
+  visible, currency, locale, onClose, onSelect, busy, title = 'Transaction currency',
+}: Props & { currency: string; locale: string }) {
+  if (!visible) return null;
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <SafeAreaView edges={['bottom']} style={styles.sheet}>
-          <Text h4>Transaction currency</Text>
-          <Text style={styles.code}>{currency}</Text>
-          <Text style={styles.note}>
-            New transactions currently support INR (Indian Rupee). Existing currency values are
-            retained when editing. Other currencies will be available after the financial summary
-            and secure sync upgrade.
-          </Text>
-          <Button title="Done" onPress={onClose} />
-        </SafeAreaView>
-      </View>
-    </Modal>
+    <FinanceSheet title={title} onClose={onClose} busy={busy}>
+      <SearchList
+        placeholder="Search by currency or code"
+        data={SUPPORTED_CURRENCIES}
+        id={(item) => item.code}
+        label={(item) => item.code}
+        detail={(item) => item.name}
+        terms={(item) => item.code + ' ' + item.name}
+        accessory={(item) => <Text style={styles.symbol}>{currencySymbol(item.code, locale)}</Text>}
+        empty="No currencies available."
+        onSelect={(item) => onSelect(item.code)}
+        selected={currency}
+        busy={busy}
+      />
+    </FinanceSheet>
+  );
+}
+
+export function CountryPickerModal({ visible, country, onClose, onSelect, busy }: Props & { country: string }) {
+  if (!visible) return null;
+  return (
+    <FinanceSheet title="Country or region" onClose={onClose} busy={busy}>
+      <SearchList
+        placeholder="Search country or region"
+        data={COUNTRIES}
+        id={(item) => item.code}
+        label={(item) => item.name}
+        detail={(item) => [item.code, item.currency].filter(Boolean).join(' · ')}
+        terms={(item) => [item.code, item.name, item.currency].join(' ')}
+        accessory={(item) => <Text style={styles.flag}>{countryFlag(item.code)}</Text>}
+        empty="No regions available."
+        onSelect={(item) => onSelect(item.code)}
+        selected={country}
+        busy={busy}
+      />
+    </FinanceSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  sheet: {
-    width: '100%',
-    maxWidth: 640,
-    alignSelf: 'center',
-    backgroundColor: '#fff',
-    padding: 20,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    gap: 16,
-  },
-  code: { fontSize: 24, fontWeight: '700', color: '#0F172A' },
-  note: { color: '#475569', lineHeight: 22 },
+  symbol: { width: 52, textAlign: 'center', color: colors.primary, fontSize: 17, fontWeight: '700' },
+  flag: { fontSize: 24 },
 });

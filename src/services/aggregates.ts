@@ -12,6 +12,7 @@ export function indexLedger(owner: string, entries: readonly OwnedItem[]) {
   if (!owner) throw new Error('No active account.');
   const months = new Set<string>();
   const currencies = new Set<string>();
+  const labels = new Set<string>();
   const rows = [];
   let earliest = Infinity;
   let latest = -Infinity;
@@ -26,12 +27,14 @@ export function indexLedger(owner: string, entries: readonly OwnedItem[]) {
     months.add(date.format('YYYY-MM'));
     const currency = legacyCurrency(item.currency);
     currencies.add(currency);
+    labels.add(item.category || 'Uncategorized');
     rows.push({ item, timestamp, currency });
   }
   return {
     rows,
     months: [...months].sort().reverse(),
     currencies: [...currencies].sort(),
+    labels: [...labels].sort((a, b) => a.localeCompare(b)),
     earliest: rows.length ? dayjs(earliest) : dayjs(),
     latest: rows.length ? dayjs(latest) : dayjs(),
   };
@@ -39,7 +42,7 @@ export function indexLedger(owner: string, entries: readonly OwnedItem[]) {
 
 export type Ledger = ReturnType<typeof indexLedger>;
 
-export function selectPeriod(ledger: Ledger, start?: dayjs.Dayjs, end?: dayjs.Dayjs) {
+export function selectPeriod(ledger: Ledger, start?: dayjs.Dayjs, end?: dayjs.Dayjs, category?:string) {
   const from = start?.startOf('day').valueOf() ?? -Infinity;
   const until = end?.endOf('day').valueOf() ?? Infinity;
   if (!(from <= until)) throw new Error('Invalid date range');
@@ -47,6 +50,7 @@ export function selectPeriod(ledger: Ledger, start?: dayjs.Dayjs, end?: dayjs.Da
   const entries = [];
   for (const { item, timestamp, currency } of ledger.rows) {
     if (timestamp < from || timestamp > until) continue;
+    if (category && (item.category || 'Uncategorized') !== category) continue;
     currencies.add(currency);
     entries.push(item);
   }

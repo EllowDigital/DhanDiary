@@ -2,6 +2,7 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as Files from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx-js-style';
+import { uuidv4 } from './uuid';
 import { formatLedgerAmount } from './financePreferences';
 import { buildReport, Report, ReportItem, ReportOptions, reportDate } from './report';
 
@@ -21,6 +22,7 @@ export const exportToFile = async (
   const path =
     Files.cacheDirectory +
     title.replace(/[^a-z0-9]/gi, '_').toLowerCase() +
+    '_' + uuidv4() +
     (format === 'excel' ? '.xlsx' : '.' + format);
   const contents =
     format === 'excel'
@@ -38,21 +40,40 @@ export const exportToFile = async (
             null,
             2
           );
-  await Files.writeAsStringAsync(path, contents, {
-    encoding: format === 'excel' ? 'base64' : 'utf8',
-  });
+  try {
+    await Files.writeAsStringAsync(path, contents, {
+      encoding: format === 'excel' ? 'base64' : 'utf8',
+    });
+  } catch(error) {
+    await discardReport(path);
+    throw error;
+  }
   return path;
 };
 
-export const shareFile = async (filePath: string) => {
+export const discardReport = async (path: string) => {
+  // Reports (including Expo Print PDFs) are created in the private cache.
+  if (!Files.cacheDirectory || !path.startsWith(Files.cacheDirectory)) return;
+  try {
+    await Files.deleteAsync(path, {idempotent:true});
+  } catch {
+    // Cache eviction can race cleanup. Do not expose paths or report data in logs.
+  }
+};
+
+export const shareFile = async (filePath: string, signal?: AbortSignal) => {
   if (!(await Sharing.isAvailableAsync()))
     throw new Error('Sharing is unavailable on this device.');
+  if (signal?.aborted) return;
   await Sharing.shareAsync(filePath, {
     mimeType: filePath.endsWith('.xlsx')
       ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       : undefined,
     UTI: filePath.endsWith('.xlsx') ? 'com.microsoft.excel.xlsx' : undefined,
   });
+  // On Android the chooser can return before the receiver opens its URI.
+  setTimeout(() => void discardReport(filePath), 5 * 60_000);
+  return true;
 };
 
 function escapeHtml(value?: string) {

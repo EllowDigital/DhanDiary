@@ -1,673 +1,165 @@
-import { waitForIdle } from '../utils/background';
-import React, { useMemo, useState, useCallback, useEffect } from 'react';
-import {
-  View,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
-  Platform,
-  LayoutAnimation,
-  PixelRatio,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Text, Button } from '@rneui/themed';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
-import dayjs from 'dayjs';
-
-// --- CUSTOM IMPORTS ---
-import ScreenHeader from '../components/ScreenHeader';
-import { useEntries } from '../hooks/useEntries';
-import { useFinancePreferences } from '../hooks/useFinancePreferences';
-import { entriesForCurrency } from '../utils/financePreferences';
-import { useAuth } from '../hooks/useAuth';
-import { colors } from '../utils/design';
-import { exportToFile, shareFile } from '../utils/reportExporter';
 import FullScreenSpinner from '../components/FullScreenSpinner';
-import { enableLegacyLayoutAnimations } from '../utils/layoutAnimation';
+import {
+  ReportChoices,
+  ReportFrame,
+  type ReportProps,
+  useReportConversion,
+  useReportPeriod,
+} from '../components/ReportControls';
+import { colors } from '../utils/design';
+import { getSession } from '../db/session';
+import { entriesForCurrency } from '../utils/financePreferences';
+import { exportToFile, shareFile, discardReport } from '../utils/reportExporter';
+import { RateUnavailable } from '../utils/exchangeRates';
+import { waitForIdle } from '../utils/background';
 
-enableLegacyLayoutAnimations();
+const formats = ['pdf', 'excel', 'csv', 'json'] as const;
+type Format = (typeof formats)[number];
+const ALL = 'All currencies';
 
-// --- TYPES & CONFIG ---
-const FILTERS = ['Today', 'Daily', 'Weekly', 'Monthly', 'Custom', 'All'] as const;
-type FilterLabel = (typeof FILTERS)[number];
-type InternalMode = 'Today' | 'Day' | 'Week' | 'Month' | 'Custom' | 'All';
-type ExportFormat = 'pdf' | 'excel' | 'csv' | 'json';
-
-// --- UTILS ---
-const fontScale = (size: number) => size / PixelRatio.getFontScale();
-
-// Robust Unix timestamp extractor
-const getUnix = (dateInput: any): number => {
-  if (dateInput === null || dateInput === undefined) return NaN;
-  if (typeof dateInput === 'number') {
-    // If > year 3000 in seconds (approx), treat as ms
-    if (dateInput > 32503680000) return Math.floor(dateInput / 1000);
-    return Math.floor(dateInput);
-  }
-  if (dateInput instanceof Date) return Math.floor(dateInput.getTime() / 1000);
-
-  // Try parsing string
-  const d = new Date(dateInput);
-  const t = d.getTime();
-  return Number.isFinite(t) ? Math.floor(t / 1000) : NaN;
-};
-
-// --- SUB-COMPONENTS ---
-
-const SelectionChip = React.memo(
-  ({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) => (
-    <TouchableOpacity
-      style={[styles.chip, active && styles.chipActive]}
-      onPress={onPress}
-      activeOpacity={0.7}
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-    >
-      <Text style={[styles.chipText, active && styles.chipTextActive]}>{label}</Text>
-    </TouchableOpacity>
-  )
-);
-
-const FormatOption = React.memo(
-  ({ type, active, onPress }: { type: ExportFormat; active: boolean; onPress: () => void }) => (
-    <TouchableOpacity
-      style={[styles.formatBtn, active && styles.formatBtnActive]}
-      onPress={onPress}
-      activeOpacity={0.8}
-      accessibilityRole="radio"
-      accessibilityState={{ selected: active }}
-    >
-      <MaterialIcon
-        name={
-          type === 'pdf'
-            ? 'picture-as-pdf'
-            : type === 'excel'
-              ? 'grid-view'
-              : type === 'json'
-                ? 'code'
-                : 'file-download'
-        }
-        size={28}
-        color={active ? colors.primary : '#94A3B8'}
-      />
-      <Text style={[styles.formatBtnText, active && styles.formatBtnTextActive]}>
-        {type.toUpperCase()}
-      </Text>
-      {active && (
-        <View style={styles.checkBadge}>
-          <MaterialIcon name="check" size={12} color="#fff" />
-        </View>
-      )}
-    </TouchableOpacity>
-  )
-);
-
-const ExportScreen = () => {
-  const { user } = useAuth();
-
-  // Export must work offline even when Clerk user isn't available yet.
-  const [resolvedUserId, setResolvedUserId] = useState<string | undefined>(user?.id);
-
-  useEffect(() => {
-    let mounted = true;
-    if (user?.id) {
-      setResolvedUserId(user.id);
-      return;
-    }
-
-    (async () => {
-      try {
-        const s = await import('../db/session');
-        const sess = await s.getSession?.();
-        const id = sess?.id;
-        if (mounted && id) {
-          setResolvedUserId(id);
-          return;
-        }
-      } catch (e) {}
-
-      try {
-        const t = await import('../db/transactions');
-        const anyId = await t.getAnyUserWithTransactions?.();
-        if (mounted && anyId) setResolvedUserId(anyId);
-      } catch (e) {}
-    })();
-
-    return () => {
-      mounted = false;
-    };
-  }, [user?.id]);
-
-  const { entries: allEntries = [] } = useEntries(resolvedUserId);
-  const { preferences } = useFinancePreferences();
-
-  // --- STATE ---
-  const [exporting, setExporting] = useState(false);
-  const [mode, setMode] = useState<InternalMode>('Month');
-  const [pivotDate, setPivotDate] = useState(dayjs());
-
-  // Custom Date Range
-  const [customStart, setCustomStart] = useState(new Date());
-  const [customEnd, setCustomEnd] = useState(new Date());
-  const [pickerMode, setPickerMode] = useState<'start' | 'end' | null>(null);
-
-  // Options
-  const [format, setFormat] = useState<ExportFormat>('pdf');
-  const rowExport = format === 'csv' || format === 'json';
-  const entries = useMemo(
-    () => (rowExport ? allEntries : entriesForCurrency(allEntries, preferences.currency)),
-    [allEntries, preferences.currency, rowExport]
+function CheckOption({label,checked,toggle}: {label:string;checked:boolean;toggle:()=>void}) {
+  return (
+    <Pressable accessibilityRole="checkbox" accessibilityState={{checked}} style={styles.option} onPress={toggle}>
+      <MaterialIcon name={checked ? 'check-box' : 'check-box-outline-blank'} color={colors.primary} size={24} />
+      <Text style={styles.optionText}>{label}</Text>
+    </Pressable>
   );
-  const [includeNotes, setIncludeNotes] = useState(true);
-  const [groupBy, setGroupBy] = useState<'none' | 'category'>('category');
+}
 
-  // --- FILTERING ENGINE ---
-  const entriesWithUnix = useMemo(() => {
-    if (!entries.length) return [] as Array<{ e: any; t: number }>;
-    const out: Array<{ e: any; t: number }> = new Array(entries.length);
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i] as any;
-      const t = getUnix(e?.date || e?.created_at || e?.updated_at);
-      out[i] = { e, t };
-    }
-    return out;
-  }, [entries]);
+function ExportReport({ ledger, owner, preferences }: ReportProps) {
+  const {locale, reportingCurrency} = preferences;
+  const period = useReportPeriod(ledger, locale, 'Month');
+  const [currency, setCurrency] = useState(ALL);
+  const [format,setFormat] = useState<Format>('pdf');
+  const [notes, setNotes] = useState(true);
+  const [grouped, setGrouped] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const running = useRef(false);
+  const active = useRef<AbortController | null>(null);
+  // Also cancel a deferred confirmation, pending print job or share action
+  // when this screen loses focus or the active account is replaced.
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    active.current = controller;
+    setExporting(running.current);
+    return () => { controller.abort(); active.current = null; };
+  },[]));
 
-  const { targetEntries, count } = useMemo(() => {
-    if (!entriesWithUnix.length) return { targetEntries: [], count: 0 };
+  // Keep an explicit single-currency choice even if a later period is empty.
+  // Falling back to "All" here would disclose unintended records.
+  const entries = useMemo(() => currency === ALL ? period.entries : entriesForCurrency(period.entries,currency),[period.entries,currency]);
+  const sources = useMemo(() => currency === ALL ? period.currencies : entries.length ? [currency] : [],[currency,period.currencies,entries.length]);
+  const fx = useReportConversion(sources, reportingCurrency, locale);
+  const count = entries.length;
+  const canExport = count > 0 && !fx.pending && !exporting;
+  const quantity = count.toLocaleString(locale) + (count === 1 ? ' transaction' : ' transactions');
 
-    let startUnix = -Infinity;
-    let endUnix = Infinity;
-
-    const p = pivotDate; // dayjs object
-
-    switch (mode) {
-      case 'Today': {
-        const now = dayjs();
-        startUnix = now.startOf('day').unix();
-        endUnix = now.endOf('day').unix();
-        break;
+  function requestExport() {
+    const signal = active.current?.signal;
+    if (!canExport || !signal || signal.aborted || running.current) return;
+    const execute = async () => {
+      if (running.current || signal.aborted) return;
+      running.current = true;
+      setExporting(true);
+      let file: string | undefined;
+      try {
+        await waitForIdle();
+        if (signal.aborted) return;
+        file = await exportToFile(format,entries,{
+          title:'DhanDiary statement',
+          periodLabel:period.label,
+          groupBy: grouped ? 'category' : 'none',
+          includeNotes:notes,
+          conversion:fx.conversion,
+          locale,
+        });
+        if ((await getSession())?.id !== owner || signal.aborted) return;
+        if (await shareFile(file, signal)) file = undefined;
+      } catch(error) {
+        if (!signal.aborted) {
+          Alert.alert('Export failed', error instanceof RateUnavailable ? error.message : 'Unable to create or share the report. Try a shorter period or another format.');
+        }
+      } finally {
+        if(file) await discardReport(file);
+        running.current = false;
+        if(active.current) setExporting(false);
       }
-      case 'Day':
-        startUnix = p.startOf('day').unix();
-        endUnix = p.endOf('day').unix();
-        break;
-      case 'Week':
-        startUnix = p.startOf('week').unix();
-        endUnix = p.endOf('week').unix();
-        break;
-      case 'Month':
-        startUnix = p.startOf('month').unix();
-        endUnix = p.endOf('month').unix();
-        break;
-      case 'Custom':
-        startUnix = dayjs(customStart).startOf('day').unix();
-        endUnix = dayjs(customEnd).endOf('day').unix();
-        break;
-      case 'All':
-      default:
-        break;
-    }
-
-    const filtered: any[] = [];
-    for (let i = 0; i < entriesWithUnix.length; i++) {
-      const { e, t } = entriesWithUnix[i];
-      if (!Number.isFinite(t)) {
-        if (mode === 'All') filtered.push(e);
-        continue;
-      }
-      if (t >= startUnix && t <= endUnix) {
-        filtered.push(e);
-      }
-    }
-
-    return { targetEntries: filtered, count: filtered.length };
-  }, [entriesWithUnix, mode, pivotDate, customStart, customEnd]);
-
-  // --- HANDLERS ---
-
-  const handleModeChange = useCallback((label: FilterLabel) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-
-    let newMode: InternalMode;
-    if (label === 'Daily') newMode = 'Day';
-    else if (label === 'Weekly') newMode = 'Week';
-    else if (label === 'Monthly') newMode = 'Month';
-    else newMode = label as InternalMode;
-
-    setMode(newMode);
-
-    if (newMode === 'Today' || newMode === 'All') {
-      setPivotDate(dayjs());
-    }
-  }, []);
-
-  const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
-    const currentMode = pickerMode;
-    if (Platform.OS === 'android') setPickerMode(null);
-
-    if (event.type === 'dismissed' || !selectedDate) {
-      setPickerMode(null);
-      return;
-    }
-
-    if (currentMode === 'start') {
-      if (selectedDate > customEnd) setCustomEnd(selectedDate);
-      setCustomStart(selectedDate);
-    } else {
-      if (selectedDate < customStart) setCustomStart(selectedDate);
-      setCustomEnd(selectedDate);
-    }
-
-    setPickerMode(null);
-  };
-
-  const executeExport = async () => {
-    setExporting(true);
-
-    try {
-      await waitForIdle();
-      const finalData = includeNotes
-        ? (targetEntries as any[])
-        : (targetEntries as any[]).map(({ note, ...rest }: any) => rest);
-
-      const periodLabel =
-        mode === 'All'
-          ? 'All Time'
-          : mode === 'Custom'
-            ? `${dayjs(customStart).format('D MMM')} - ${dayjs(customEnd).format('D MMM')}`
-            : getDateLabel();
-
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-      const filePath = await exportToFile(format, finalData, {
-        title: `Report_${rowExport ? 'all' : preferences.currency}_${dayjs().format('YYYY-MM-DD')}`,
-        periodLabel,
-        groupBy: format === 'pdf' || format === 'excel' ? groupBy : 'none',
-      });
-
-      if (filePath) {
-        await shareFile(filePath);
-      } else {
-        throw new Error('File generation failed');
-      }
-    } catch (error: any) {
-      Alert.alert('Export Failed', error.message || 'Unknown error');
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleExportPress = () => {
-    if (count === 0) return;
+    };
     if (format === 'pdf' && count > 800) {
-      Alert.alert('Large Report', `Generating a PDF with ${count} items may be slow. Continue?`, [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Continue', onPress: executeExport },
+      Alert.alert('Large report', 'Generating a PDF with ' + quantity + ' may take a while.', [
+        {text:'Cancel',style:'cancel'},
+        {text:'Continue',onPress:()=>void execute()},
       ]);
-      return;
+    } else {
+      void execute();
     }
-    executeExport();
-  };
-
-  const getDateLabel = () => {
-    if (mode === 'Day') return pivotDate.format('DD MMM YYYY');
-    if (mode === 'Month') return pivotDate.format('MMMM YYYY');
-    if (mode === 'Week')
-      return `${pivotDate.startOf('week').format('D MMM')} - ${pivotDate.endOf('week').format('D MMM')}`;
-    return '';
-  };
+  }
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
-      <View style={styles.headerContainer}>
-        <ScreenHeader
-          title="Export Data"
-          subtitle={
-            rowExport ? 'All currencies · raw records' : `Reports · ${preferences.currency}`
-          }
-          showScrollHint={false}
-          useSafeAreaPadding={false}
-        />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* --- CARD 1: TIMEFRAME --- */}
+    <>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.cardTitleRow}>
-              <View style={styles.stepBadge}>
-                <Text style={styles.stepText}>1</Text>
-              </View>
-              <Text style={styles.cardTitle}>TIMEFRAME</Text>
-            </View>
-            {count > 0 && (
-              <View style={styles.countBadge}>
-                <Text style={styles.countLabel}>{count} items</Text>
-              </View>
-            )}
-          </View>
-
-          <View style={styles.chipGrid}>
-            {FILTERS.map((f) => {
-              let isActive = false;
-              if (f === 'Daily' && mode === 'Day') isActive = true;
-              else if (f === 'Weekly' && mode === 'Week') isActive = true;
-              else if (f === 'Monthly' && mode === 'Month') isActive = true;
-              else if (f === mode) isActive = true;
-
-              return (
-                <SelectionChip
-                  key={f}
-                  label={f}
-                  active={isActive}
-                  onPress={() => handleModeChange(f)}
-                />
-              );
-            })}
-          </View>
-
-          {['Day', 'Week', 'Month'].includes(mode) && (
-            <View style={styles.navRow}>
-              <TouchableOpacity
-                style={styles.navBtn}
-                onPress={() => setPivotDate(pivotDate.subtract(1, mode.toLowerCase() as any))}
-              >
-                <MaterialIcon name="chevron-left" size={26} color={colors.primary} />
-              </TouchableOpacity>
-
-              <Text style={styles.navLabel}>{getDateLabel()}</Text>
-
-              <TouchableOpacity
-                style={styles.navBtn}
-                onPress={() => setPivotDate(pivotDate.add(1, mode.toLowerCase() as any))}
-              >
-                <MaterialIcon name="chevron-right" size={26} color={colors.primary} />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {mode === 'Custom' && (
-            <View style={styles.customRow}>
-              <TouchableOpacity style={styles.dateInput} onPress={() => setPickerMode('start')}>
-                <Text style={styles.inputHint}>FROM</Text>
-                <Text style={styles.inputText}>{dayjs(customStart).format('DD MMM YYYY')}</Text>
-                <MaterialIcon
-                  name="calendar-today"
-                  size={16}
-                  color={colors.primary}
-                  style={styles.calIcon}
-                />
-              </TouchableOpacity>
-
-              <MaterialIcon name="arrow-forward" size={20} color="#CBD5E1" />
-
-              <TouchableOpacity style={styles.dateInput} onPress={() => setPickerMode('end')}>
-                <Text style={styles.inputHint}>TO</Text>
-                <Text style={styles.inputText}>{dayjs(customEnd).format('DD MMM YYYY')}</Text>
-                <MaterialIcon
-                  name="calendar-today"
-                  size={16}
-                  color={colors.primary}
-                  style={styles.calIcon}
-                />
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <View style={[styles.infoBox, { backgroundColor: count > 0 ? '#F0FDF4' : '#FEF2F2' }]}>
-            <MaterialIcon
-              name={count > 0 ? 'check-circle' : 'info'}
-              size={20}
-              color={count > 0 ? '#166534' : '#991B1B'}
-            />
-            <Text style={[styles.infoText, { color: count > 0 ? '#166534' : '#991B1B' }]}>
-              {count > 0
-                ? `Ready to export ${count} transactions.`
-                : 'No transactions found for this period.'}
-            </Text>
-          </View>
-        </View>
-
-        {/* --- CARD 2: FORMAT --- */}
-        <View style={styles.card}>
-          <View style={styles.cardTitleRow}>
-            <View style={styles.stepBadge}>
-              <Text style={styles.stepText}>2</Text>
-            </View>
-            <Text style={styles.cardTitle}>FORMAT</Text>
-          </View>
-
-          <View style={styles.formatRow}>
-            {(['pdf', 'excel', 'csv'] as const).map((f) => (
-              <FormatOption key={f} type={f} active={format === f} onPress={() => setFormat(f)} />
-            ))}
-          </View>
-
-          <View style={styles.optionsContainer}>
-            <TouchableOpacity
-              style={styles.checkRow}
-              onPress={() => setIncludeNotes(!includeNotes)}
-              activeOpacity={0.7}
-            >
-              <MaterialIcon
-                name={includeNotes ? 'check-box' : 'check-box-outline-blank'}
-                size={24}
-                color={colors.primary}
-              />
-              <Text style={styles.checkText}>Include descriptions/notes</Text>
-            </TouchableOpacity>
-
-            {(format === 'pdf' || format === 'excel') && (
-              <TouchableOpacity
-                style={styles.checkRow}
-                onPress={() => setGroupBy(groupBy === 'category' ? 'none' : 'category')}
-                activeOpacity={0.7}
-              >
-                <MaterialIcon
-                  name={groupBy === 'category' ? 'check-box' : 'check-box-outline-blank'}
-                  size={24}
-                  color={colors.primary}
-                />
-                <Text style={styles.checkText}>Group items by category</Text>
-              </TouchableOpacity>
-            )}
-
-            {format === 'excel' && groupBy === 'category' && (
-              <Text style={styles.helperNote}>
-                Excel will include an extra “Summary” sheet with Category / Income / Expense / Net.
+          <Text accessibilityRole="header" style={styles.heading}>Transactions</Text>
+          {period.controls}
+          <ReportChoices label="Original currency" options={[ALL,...ledger.currencies]} selected={currency} onSelect={setCurrency} />
+          {fx.controls}
+          <View style={styles.preview}>
+            <MaterialIcon name={count ? 'receipt-long' : 'info-outline'} size={22} color={colors.primary}/>
+            <View style={styles.grow}>
+              <Text accessibilityLiveRegion="polite" style={styles.count}>{count ? quantity : 'No matching transactions'}</Text>
+              <Text style={styles.note}>
+                {!count ? 'Choose another period or clear a filter.'
+                  : 'Original totals by currency · ' + sources.join(', ')}
               </Text>
-            )}
+              {fx.conversion && <Text style={styles.note}>Includes estimates in {reportingCurrency} and reference rates.</Text>}
+            </View>
           </View>
         </View>
 
-        <View style={{ height: 12 }} />
-
-        {/* --- ACTION BUTTON --- */}
-        <Button
-          title={
-            exporting
-              ? 'Generating Report...'
-              : count === 0
-                ? 'No Data Available'
-                : 'Export & Share'
-          }
-          disabled={count === 0 || exporting}
-          loading={exporting}
-          buttonStyle={styles.exportBtn}
-          titleStyle={styles.exportBtnTitle}
-          disabledStyle={styles.exportBtnDisabled}
-          disabledTitleStyle={styles.exportBtnTitleDisabled}
-          icon={
-            !exporting && count > 0 ? (
-              <MaterialIcon name="ios-share" size={20} color="white" style={{ marginRight: 8 }} />
-            ) : undefined
-          }
-          onPress={handleExportPress}
-        />
-
-        <View style={{ height: 60 }} />
+        <View style={styles.card}>
+          <Text accessibilityRole="header" style={styles.heading}>File format</Text>
+          <ReportChoices<Format> wrap label="File type" options={formats} selected={format} onSelect={setFormat}
+            format={choice => choice === 'excel' ? 'Excel' : choice.toUpperCase()} />
+          <CheckOption label="Include transaction notes" checked={notes} toggle={() => setNotes(!notes)} />
+          <CheckOption label="Include category summaries" checked={grouped} toggle={() => setGrouped(!grouped)} />
+          {format === 'csv' && <Text style={styles.note}>The CSV includes summary tables after the transaction rows.</Text>}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!canExport}
+          accessibilityState={{disabled:!canExport,busy:exporting}}
+          onPress={requestExport}
+          style={[styles.button,!canExport && styles.disabled]}>
+          <MaterialIcon name="ios-share" color={colors.white} size={21}/>
+          <Text style={styles.buttonText}>Export &amp; share</Text>
+        </Pressable>
+        <Text style={[styles.note,styles.privacy]}>The file contains financial details. Share it only with people and apps you trust.</Text>
       </ScrollView>
-
-      {pickerMode && (
-        <DateTimePicker
-          value={pickerMode === 'start' ? customStart : customEnd}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          onChange={handleDateChange}
-          minimumDate={new Date('2020-01-01')}
-          maximumDate={new Date()}
-        />
-      )}
-
-      <FullScreenSpinner visible={exporting} message="Creating Report..." />
-    </SafeAreaView>
+      <FullScreenSpinner visible={exporting} message="Preparing report…" />
+    </>
   );
-};
+}
+
+export default function ExportScreen() {
+  return <ReportFrame title="Export data" screen={ExportReport} />;
+}
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: colors.background },
-  headerContainer: { paddingHorizontal: 16, paddingBottom: 8 },
-  scrollContent: { padding: 16 },
-
-  card: {
-    backgroundColor: '#fff',
-    borderRadius: 24,
-    padding: 20,
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  cardTitleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
-  cardTitle: { fontSize: fontScale(13), fontWeight: '800', color: '#64748B', letterSpacing: 0.5 },
-
-  stepBadge: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 8,
-  },
-  stepText: { fontSize: 10, fontWeight: '800', color: '#64748B' },
-
-  countBadge: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  countLabel: { fontSize: fontScale(12), fontWeight: '700', color: colors.primary },
-
-  chipGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
-  chip: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  chipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  chipText: { fontSize: fontScale(12), fontWeight: '600', color: '#64748B' },
-  chipTextActive: { color: '#fff' },
-
-  navRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F8FAFC',
-    padding: 8,
-    borderRadius: 16,
-    marginBottom: 12,
-  },
-  navBtn: { padding: 8, backgroundColor: '#fff', borderRadius: 12, elevation: 1 },
-  navLabel: { fontSize: fontScale(14), fontWeight: '700', color: '#334155' },
-
-  customRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-  dateInput: {
-    flex: 1,
-    padding: 12,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    position: 'relative',
-  },
-  inputHint: { fontSize: fontScale(10), fontWeight: '800', color: '#94A3B8', marginBottom: 2 },
-  inputText: { fontSize: fontScale(13), fontWeight: '700', color: '#1E293B' },
-  calIcon: { position: 'absolute', right: 12, top: 16, opacity: 0.5 },
-
-  infoBox: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 12, gap: 10 },
-  infoText: { fontSize: fontScale(12), fontWeight: '600', flex: 1 },
-
-  formatRow: { flexDirection: 'row', gap: 12, marginBottom: 20 },
-  formatBtn: {
-    flex: 1,
-    alignItems: 'center',
-    padding: 18,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#fff',
-    position: 'relative',
-  },
-  formatBtnActive: { borderColor: colors.primary, backgroundColor: '#EFF6FF', borderWidth: 2 },
-  formatBtnText: { fontSize: fontScale(12), fontWeight: '800', color: '#94A3B8', marginTop: 10 },
-  formatBtnTextActive: { color: colors.primary },
-  checkBadge: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    backgroundColor: colors.primary,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  optionsContainer: { borderTopWidth: 1, borderTopColor: '#F1F5F9', paddingTop: 16, gap: 14 },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  checkText: { fontSize: fontScale(13), fontWeight: '600', color: '#475569' },
-  helperNote: { fontSize: fontScale(12), fontWeight: '600', color: '#64748B', marginTop: 2 },
-
-  exportBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: 20,
-    paddingVertical: 18,
-    elevation: 4,
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-  },
-  exportBtnTitle: {
-    fontSize: fontScale(16),
-    fontWeight: '700',
-    color: '#FFF',
-    letterSpacing: 0.5,
-  },
-  exportBtnDisabled: {
-    backgroundColor: '#E2E8F0',
-    elevation: 0,
-    shadowOpacity: 0,
-  },
-  exportBtnTitleDisabled: {
-    color: '#94A3B8',
-  },
+  content: {width:'100%',maxWidth:680,alignSelf:'center',padding:16,paddingBottom:48,gap:16},
+  card: {backgroundColor:colors.card,borderWidth:1,borderColor:colors.border,borderRadius:20,padding:16,gap:6},
+  heading:{fontSize:18,fontWeight:'800',color:colors.text,marginBottom:4},
+  grow:{flex:1},
+  option:{flexDirection:'row',alignItems:'center',minHeight:44,gap:10},
+  optionText:{color:colors.strongMuted,fontSize:15,fontWeight:'600',flex:1},
+  note:{color:colors.subtleText,fontSize:14,lineHeight:20},
+  privacy:{textAlign:'center',paddingHorizontal:12},
+  preview:{flexDirection:'row',alignItems:'center',gap:12,padding:14,borderRadius:14,marginTop:6,backgroundColor:colors.softCard},
+  count:{fontSize:16,color:colors.text,fontWeight:'700',marginBottom:4},
+  button:{backgroundColor:colors.primary,borderRadius:16,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8,minHeight:54,padding:12},
+  disabled:{backgroundColor:colors.muted},
+  buttonText:{fontSize:16,fontWeight:'700',color:colors.white,flexShrink:1},
 });
-
-export default ExportScreen;
