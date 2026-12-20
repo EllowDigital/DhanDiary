@@ -105,7 +105,7 @@ const MoreScreen: React.FC = () => {
   );
 
   const handleEmail = useCallback(() => {
-    Linking.openURL('mailto:sarwanyadav26@outlook.com?subject=DhanDiary%20Support');
+    Linking.openURL('mailto:ellowdigitalindia@gmail.com?subject=DhanDiary%20Support');
   }, []);
 
   const handleRoadmap = useCallback(() => {
@@ -177,15 +177,15 @@ const MoreScreen: React.FC = () => {
       <SafeAreaView style={styles.safeArea}>
         {/* HEADER */}
         <View style={styles.headerWrapper}>
-          <View style={{ width: contentWidth }}>
-            <ScreenHeader
-              title="More"
-              subtitle="Tools & Menu"
-              scrollOffset={scrollOffset}
-              showScrollHint
-              useSafeAreaPadding={false}
-            />
-          </View>
+          <ScreenHeader
+            title="More"
+            subtitle="Tools & Menu"
+            scrollOffset={scrollOffset}
+            showScrollHint
+            useSafeAreaPadding={false}
+            density="compact"
+            style={{ width: '100%' }}
+          />
         </View>
 
         <Animated.View
