@@ -12,7 +12,6 @@ import {
   KeyboardAvoidingView,
   StatusBar,
   Keyboard,
-  UIManager,
   LayoutAnimation,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,19 +19,13 @@ import { Input, Button } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 
 // Logic Imports
-import { updateProfile, changePassword, deleteAccount } from '../services/auth';
-import { saveSession } from '../db/session';
+import { updateProfileDetails, changePassword, deleteAccount } from '../services/firebaseAuth';
 import { retry } from '../utils/retry';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
 import { useNavigation } from '@react-navigation/native';
 import { colors, spacing } from '../utils/design';
 import ScreenHeader from '../components/ScreenHeader';
-
-// Enable LayoutAnimation for Android
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 // --- SUB-COMPONENT: CUSTOM INPUT ---
 // Defined outside to prevent focus loss on re-render
@@ -162,7 +155,7 @@ const AccountManagementScreen = () => {
     if (!username.trim()) return Alert.alert('Validation', 'Name cannot be empty');
     setSavingUsername(true);
     try {
-      await retry(() => updateProfile({ name: username }), 3, 250);
+      await retry(() => updateProfileDetails({ name: username }), 3, 250);
       showToast('Name updated successfully');
       toggleCard(''); // Close card
     } catch (err: any) {
@@ -175,11 +168,7 @@ const AccountManagementScreen = () => {
   const handleSaveEmail = useCallback(async () => {
     setSavingEmail(true);
     try {
-      // Sync session logic if needed
-      if (user && (user as any).id) {
-        await saveSession((user as any).id, user?.name || '', email || '');
-      }
-      await retry(() => updateProfile({ email }), 3, 250);
+      await retry(() => updateProfileDetails({ email }), 3, 250);
       showToast('Email updated successfully');
       toggleCard('');
     } catch (err: any) {

@@ -13,7 +13,6 @@ import {
   StatusBar,
   TextInput,
   LayoutAnimation,
-  UIManager,
   Keyboard,
   TouchableWithoutFeedback,
 } from 'react-native';
@@ -23,6 +22,7 @@ import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useEntries } from '../hooks/useEntries';
+import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
 import runInBackground from '../utils/background';
 import CategoryPickerModal from '../components/CategoryPickerModal';
@@ -31,11 +31,6 @@ import { colors, spacing, shadows } from '../utils/design';
 import { ALLOWED_CATEGORIES, DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
 import ScreenHeader from '../components/ScreenHeader';
 import dayjs from 'dayjs';
-
-// Enable LayoutAnimation for Android
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -64,7 +59,8 @@ const AddEntryScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
 
-  const { addEntry, entries, updateEntry } = useEntries();
+  const { user } = useAuth();
+  const { addEntry, entries, updateEntry } = useEntries(user?.uid);
   const { showToast } = useToast();
   const editingParamId = route?.params?.local_id;
 
@@ -147,6 +143,11 @@ const AddEntryScreen: React.FC = () => {
 
   // --- HANDLERS ---
   const handleSave = () => {
+    if (!user?.uid) {
+      showToast('Please sign in to save entries.');
+      return;
+    }
+
     // Basic Validation
     const parsed = parseFloat(amount.replace(/,/g, ''));
     if (!amount.trim() || isNaN(parsed) || parsed <= 0) {

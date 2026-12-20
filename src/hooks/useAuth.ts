@@ -1,62 +1,112 @@
-import { useState, useEffect } from 'react';
-import { getSession, saveSession } from '../db/session';
-import { subscribeSession } from '../utils/sessionEvents';
-import { query } from '../api/neonClient';
-import NetInfo from '@react-native-community/netinfo';
+import { useEffect, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
+import { getFirebaseAuth, getFirestoreDb } from '../firebase';
 
-type UserSession = { id: string; name: string; email: string };
+export type AuthUser = {
+  uid: string;
+  name: string;
+  email: string;
+  provider: string;
+};
 
 export const useAuth = () => {
-  const [user, setUser] = useState<UserSession | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const session = await getSession();
-        if (session && session.id) {
-          // Try to refresh profile from server when online and NEON configured
-          try {
-            const net = await NetInfo.fetch();
-            if (net.isConnected) {
-              try {
-                const rows = await query(
-                  'SELECT id, name, email FROM users WHERE id = $1 LIMIT 1',
-                  [session.id]
-                );
-                if (rows && rows.length) {
-                  const u = rows[0];
-                  // persist fresh profile locally
-                  await saveSession(u.id, u.name || '', u.email || '');
-                  setUser({ id: u.id, name: u.name || '', email: u.email || '' });
-                } else {
-                  setUser(session || null);
-                }
-              } catch (e) {
-                // network or query failed — fall back to local session
-                setUser(session || null);
-              }
-            } else {
-              setUser(session || null);
-            }
-          } catch (e) {
-            setUser(session || null);
-          }
-        } else {
-          setUser(session || null);
-        }
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setLoading(false);
+    const auth = getFirebaseAuth();
+    const db = getFirestoreDb();
+
+    let stopProfile: (() => void) | null = null;
+    let isMounted = true;
+
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (stopProfile) {
+        stopProfile();
+        stopProfile = null;
       }
-    };
-    load();
-    // subscribe to session changes
-    const unsub = subscribeSession((s) => {
-      setUser(s || null);
+
+      if (!firebaseUser) {
+        if (isMounted) {
+          setUser(null);
+          setLoading(false);
+        }
+        return;
+      }
+
+      const baseProfile = {
+        name: firebaseUser.displayName || '',
+        email: firebaseUser.email || '',
+        provider: firebaseUser.providerData[0]?.providerId || 'password',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const attachProfile = async () => {
+        const userRef = doc(db, 'user', firebaseUser.uid);
+        try {
+          const snapshot = await getDoc(userRef);
+          if (!snapshot.exists()) {
+            await setDoc(userRef, baseProfile, { merge: true });
+          }
+
+          if (!isMounted || auth.currentUser?.uid !== firebaseUser.uid) {
+            return;
+          }
+
+          const initialData = snapshot.exists() ? snapshot.data() || {} : baseProfile;
+          setUser({
+            uid: firebaseUser.uid,
+            name: initialData.name || baseProfile.name,
+            email: initialData.email || baseProfile.email,
+            provider: initialData.provider || baseProfile.provider,
+          });
+          setLoading(false);
+
+          stopProfile = onSnapshot(
+            userRef,
+            (profileSnap) => {
+              const data = profileSnap.data() || {};
+              setUser({
+                uid: firebaseUser.uid,
+                name: data.name || baseProfile.name,
+                email: data.email || baseProfile.email,
+                provider: data.provider || baseProfile.provider,
+              });
+            },
+            (error) => {
+              console.warn('Profile listener stopped', error);
+              stopProfile = null;
+            }
+          );
+        } catch (error: any) {
+          if (!isMounted) return;
+          if (error?.code === 'permission-denied') {
+            console.warn(
+              'Firestore rules denied access to user/{uid}. Falling back to auth profile only.'
+            );
+          } else {
+            console.error('Failed to load profile', error);
+          }
+          setUser({
+            uid: firebaseUser.uid,
+            name: baseProfile.name,
+            email: baseProfile.email,
+            provider: baseProfile.provider,
+          });
+          setLoading(false);
+        }
+      };
+
+      attachProfile();
     });
-    return () => unsub();
+
+    return () => {
+      isMounted = false;
+      if (stopProfile) stopProfile();
+      unsubscribe();
+    };
   }, []);
 
   return { user, loading };

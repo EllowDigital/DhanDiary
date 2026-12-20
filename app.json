@@ -3,7 +3,9 @@
     "owner": "ellowdigital",
     "name": "DhanDiary",
     "slug": "dhandiary",
-    "version": "1.2.2",
+    "scheme": "dhandiary",
+    "platforms": ["android", "ios"],
+    "version": "1.8.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "jsEngine": "hermes",
@@ -16,11 +18,11 @@
     },
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "122"
+      "buildNumber": "184"
     },
     "android": {
       "package": "com.ellowdigital.dhandiary",
-      "versionCode": 122,
+      "versionCode": 184,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -31,7 +33,6 @@
     },
     "plugins": [
       "expo-updates",
-      "expo-sqlite",
       "expo-font",
       [
         "expo-build-properties",
@@ -59,6 +60,14 @@
     "extra": {
       "eas": {
         "projectId": "77c33e0a-8d3a-4f5b-afcf-72967c9af0bf"
+      },
+      "firebase": {
+        "apiKey": "AIzaSyBdxz2WiBRGaXCS-j3gKnTR-5tkHiozsE8",
+        "authDomain": "dhandiary-91f7e.firebaseapp.com",
+        "projectId": "dhandiary-91f7e",
+        "storageBucket": "dhandiary-91f7e.firebasestorage.app",
+        "messagingSenderId": "315200510366",
+        "appId": "1:315200510366:android:ca86b794964c4188521e8f"
       }
     }
   }
