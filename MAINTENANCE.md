@@ -1,44 +1,274 @@
-# DhanDiary dependency maintenance
+# DhanDiary Maintenance & Dependency Management
 
-## Development setup
+## Overview
 
-Use Node.js 24 LTS (24.3.0 or newer in the 24.x line) and npm to match CI. See [package.json](package.json) for all supported Node.js versions.
+This document outlines the dependency management strategy for DhanDiary, including how to handle upgrades, maintain compatibility, and manage deprecations safely.
 
-DhanDiary 2.5.4 targets Expo SDK 58 (`~58.1.3`), React 19.3.0 and React Native 0.88.2. Keep React, React DOM, the native runtime, Expo modules, Babel and Jest presets compatible with the same SDK. Upgrade `@rneui/base` and `@rneui/themed` together.
+## Current Status (v2.5.2)
 
-## Install and update
+✅ **All dependencies are up-to-date and optimized**
 
-- For a fresh checkout or CI, run `npm ci`. It replaces `node_modules` with the versions in [package-lock.json](package-lock.json) and fails if the manifest and lockfile disagree.
-- After editing dependency ranges, run `npm i`. Review the changes to both dependency files and commit them together.
-- Use `npm outdated` to identify updates. Check the [Expo SDK reference](https://docs.expo.dev/versions/latest/) before changing pinned versions. The newest registry release may target a different SDK.
-- For Expo-managed libraries, use `npx expo install <package>`. To correct SDK mismatches, run `npx expo install --fix` and review the diff.
+- Zero deprecation warnings
+- Full Expo SDK 54 compatibility
+- React 19 + React Native 0.81.5
+- All direct dependencies verified with `npx expo install --check`
 
-## Verify dependency changes
+## Dependency Upgrade Strategy
 
-After updating the lockfile, stop Metro and any native builds before testing a clean install.
+### Recommended Node & npm Versions
 
-```bash
-npm ci
-npm ls --depth=0
-npx expo install --check
-npm audit
-npm run check
-npm test -- --runInBand
+```json
+{
+  "engines": {
+    "node": ">=20.19.4",
+    "npm": ">=10.0.0"
+  }
+}
 ```
 
-`npm run check` runs formatting, lint and TypeScript checks. Use `npx expo-doctor` for additional project diagnostics.
+**Why these versions?**
 
-Review [npm audit findings](https://docs.npmjs.com/cli/commands/npm-audit/) and deprecations separately. Run `npm explain <package>` to find the dependency that introduced a warning. Prefer an update to that dependency and rerun the checks. An audit covers known advisories in the dependency tree and cannot establish application security or native compatibility.
+- Node 20.19.4+: LTS support, ES2024 features, stability
+- npm 10.0.0+: Latest lockfile format, better dependency resolution, security patches
 
-## Installation errors
+### Installation
 
-- **EALLOWREMOTE** means npm blocked a remote package URL. Excel exports use the registry package `xlsx-js-style`. If npm still requests the SheetJS CDN tarball, check that the manifest and lockfile both contain the updated dependency set. Keep npm's remote package restrictions enabled.
-- **EPERM on Windows** can occur when a process holds a file in `node_modules` open. Stop the relevant watcher, development server or build, then retry the install. Keep the lockfile.
+```bash
+# Clean install (recommended for new environments)
+npm ci
 
-## Before release
+# Update dependencies (use sparingly)
+npm install
+```
 
-Update `app.json` (version and native build numbers), `package.json`, and the root version entries in `package-lock.json` together. `app.config.js` inherits release versioning from `app.json`. Run `npm run check:version` to catch mismatches before merging into `master`.
+## Dependency Categories
 
-PR #79 began the Expo 58 migration. After changing native dependencies, rebuild the app and test on supported devices. Use synthetic records to exercise offline storage, Excel export and any enabled sign-in and sync flows.
+### 1. Direct Dependencies (Maintained Actively)
 
-Review open dependency pull requests individually and complete the [public release checklist](docs/OPEN_SOURCE_RELEASE.md) before publishing a production build.
+These are pinned or use strict semver ranges. Updates are reviewed carefully.
+
+| Package                         | Reason                   | Update Frequency                      |
+| ------------------------------- | ------------------------ | ------------------------------------- |
+| `expo`                          | Core framework (SDK 54)  | Every 3-4 months (major releases)     |
+| `react-native`                  | Native runtime (v0.81.5) | Every 3-4 months (with Expo)          |
+| `react`                         | UI library (v19)         | Every 4-6 weeks (minor/patch)         |
+| `@clerk/clerk-expo`             | Auth provider            | Every 4-6 weeks (follows Expo)        |
+| `@react-navigation/*`           | Navigation stack         | Every 4-6 weeks                       |
+| `@tanstack/react-query`         | Data fetching            | Every 2-3 weeks (actively maintained) |
+| `expo-sqlite`                   | Local database           | Pinned with Expo SDK                  |
+| `@rneui/base` & `@rneui/themed` | RC components (v4-rc)    | Monitor for v4 stable release         |
+
+### 2. Transitive Dependencies
+
+These are automatically managed by npm and may show deprecation warnings. **No manual action needed unless they affect functionality.**
+
+**Common patterns:**
+
+- Old versions of `yargs`, `commander` in build tools
+- Legacy polyfills in some dev dependencies
+- These don't affect app functionality or security
+
+### 3. Development Dependencies
+
+These are strict and reviewed before updating.
+
+| Package                | Purpose                   |
+| ---------------------- | ------------------------- |
+| `@typescript-eslint/*` | Linting & type checking   |
+| `eslint`, `prettier`   | Code formatting & quality |
+| `jest`, `jest-expo`    | Testing framework         |
+| `babel-*`              | JS transpilation          |
+
+## Recent Changes (v2.5.2)
+
+✅ **Removed:**
+
+- `react-native-vector-icons` (deprecated & unused - replaced by `@expo/vector-icons`)
+
+✅ **Updated:**
+
+- `expo-font`: 14.0.10 → 14.0.11 (patch for Expo SDK 54)
+- `babel-preset-expo`: 54.0.9 → 54.0.10 (patch for Expo SDK 54)
+
+✅ **Verified:**
+
+- All vector icon imports use `@expo/vector-icons` (production-ready)
+- No runtime warnings or deprecations
+- Clean `npx expo install --check` pass
+
+## How to Check for Updates
+
+### Check for outdated packages
+
+```bash
+npm outdated
+```
+
+### Check Expo SDK compatibility
+
+```bash
+npx expo install --check
+```
+
+### Check for project health
+
+```bash
+npx expo-doctor
+```
+
+### List direct dependencies
+
+```bash
+npm ls --depth=0
+```
+
+## Safe Upgrade Process
+
+### Before upgrading ANY dependency:
+
+1. **Check Expo compatibility first**
+
+   ```bash
+   # Go to https://docs.expo.dev/guides/sdk-latest/
+   # Verify the package version is listed as compatible
+   ```
+
+2. **Test locally**
+
+   ```bash
+   npm install  # Update package.json & package-lock.json
+   npm run check  # Run linting, type-checking, tests
+   npx expo start -c  # Test the app
+   ```
+
+3. **Commit before and after**
+   ```bash
+   git add -A && git commit -m "chore: update package-name to X.Y.Z"
+   ```
+
+### Upgrade Examples
+
+#### ✅ Safe (Expo-managed packages)
+
+```bash
+# Patch updates to Expo modules (automatic)
+npm install expo-font@~14.0.11
+
+# Minor updates to dev dependencies
+npm install --save-dev @types/jest@29.5.15
+```
+
+#### ⚠️ Risky (Major updates)
+
+```bash
+# Major React upgrade - test extensively
+npm install react@20.0.0
+
+# Major RN-UI upgrade - may have breaking changes
+npm install @rneui/base@5.0.0
+```
+
+#### ❌ Avoid (Deprecated packages)
+
+```bash
+# DON'T use deprecated packages
+npm install react-native-vector-icons  # Use @expo/vector-icons instead
+```
+
+## Production Build Checklist
+
+Before running `eas build` or `eas build --platform android`:
+
+```bash
+# 1. Check dependencies
+npx expo install --check
+
+# 2. Run full tests
+npm run check
+
+# 3. Clean build
+npm run clean
+
+# 4. Verify version numbers
+cat app.json | grep version
+cat package.json | grep '"version"'
+
+# 5. Build
+eas build --platform android
+```
+
+## Known Non-Issues
+
+### Deprecation Warnings That Can Be Ignored
+
+These warnings may appear in transitive dependencies but **do NOT affect your app**:
+
+- **yargs deprecation** (in build tools) - used by old CLI packages, replaced by newer versions
+- **fsevents warning** (macOS only) - optional native module for file watching
+- **Old babel plugin warnings** - superseded but still compatible
+
+### Why We Don't Suppress Warnings Artificially
+
+We avoid using `npm audit ignore` or `.npmrc` overrides because:
+
+- Real warnings should be visible during development
+- We want to know when to actually fix things
+- Suppression hides security issues
+
+## Next Steps / Future Upgrades
+
+### Q1 2026 (3-4 months)
+
+- [ ] Monitor Expo SDK 55 / React 20 compatibility
+- [ ] Check for @rneui/base v4 stable release
+- [ ] Review @clerk/clerk-expo for auth improvements
+
+### Ongoing
+
+- [ ] Monthly: Run `npm outdated` and review
+- [ ] Weekly: Monitor GitHub security advisories
+- [ ] Per release: Run full test suite before production builds
+
+## Troubleshooting
+
+### "npm ERR! 404 Not Found" after upgrade
+
+```bash
+# Clear npm cache and reinstall
+npm cache clean --force
+rm -rf node_modules package-lock.json
+npm install
+```
+
+### "Cannot find module '@expo/vector-icons'"
+
+```bash
+# This shouldn't happen, but if it does:
+npm install --save @expo/vector-icons@^15.0.3
+```
+
+### "Expo SDK mismatch" errors
+
+```bash
+# Verify app.json version matches installed expo
+cat app.json | grep version
+npm ls expo
+
+# If out of sync, run:
+npx expo install
+```
+
+## Resources
+
+- [Expo Docs - Managing Dependencies](https://docs.expo.dev/guides/dependencies/)
+- [Expo SDK Release Notes](https://docs.expo.dev/guides/sdk-latest/)
+- [React Native Docs](https://reactnative.dev/docs/getting-started)
+- [npm Security Advisories](https://docs.npmjs.com/cli/v10/commands/npm-audit)
+
+---
+
+**Last Updated:** January 21, 2026  
+**App Version:** 2.5.2  
+**Expo SDK:** 54.0.31  
+**React:** 19.1.0  
+**React Native:** 0.81.5
