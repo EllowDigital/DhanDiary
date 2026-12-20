@@ -170,7 +170,7 @@ const MoreScreen: React.FC = () => {
 
   return (
     <View style={styles.root}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F8FAFC'} />
       <SafeAreaView style={styles.safeArea}>
         {/* HEADER */}
         <View style={styles.headerWrapper}>

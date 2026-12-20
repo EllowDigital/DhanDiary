@@ -1,182 +1,275 @@
-import React, { memo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import {
+  View,
+  StyleSheet,
+  TouchableOpacity,
+  Animated,
+  Dimensions,
+  Text as RNText,
+  ViewStyle,
+} from 'react-native';
+import { Text } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import type { CategoryRow } from '../db/categories';
-import type { LocalEntry } from '../db/entries';
-import { ensureCategory, getIconForCategory } from '../constants/categories';
-import { entryTimestamp } from '../utils/entryFilters';
-import { formatEntry } from '../utils/financePreferences';
+import Swipeable from 'react-native-gesture-handler/Swipeable';
+import { RectButton } from 'react-native-gesture-handler';
+import dayjs from 'dayjs';
+import { formatDate } from '../utils/date';
+import AppCard from './AppCard';
 import { isIncome } from '../utils/transactionType';
-import { colors } from '../utils/design';
-import SwipeableTransactionRow from './SwipeableTransactionRow';
+import { ensureCategory } from '../constants/categories';
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const scale = SCREEN_WIDTH / 390;
+const font = (s: number) => Math.round(s * scale);
 
 type Props = {
-  item: LocalEntry;
-  category?: CategoryRow;
-  locale: string;
-  dateFormat: Intl.DateTimeFormat;
-  onEdit: (item: LocalEntry) => void;
-  onDelete?: (id: string) => void;
-  hideAmount?: boolean;
+  item: any;
+  onEdit?: (item: any) => void;
+  onDelete?: (local_id: string) => void;
+  enableSwipe?: boolean;
+  compact?: boolean;
 };
 
-type IconName = keyof typeof MaterialIcon.glyphMap;
-
-export default memo(function TransactionCard({
+const TransactionCardInner: React.FC<Props> = ({
   item,
-  category,
-  locale,
-  dateFormat,
   onEdit,
   onDelete,
-  hideAmount,
-}: Props) {
-  const income = isIncome(item.type);
-  const label = ensureCategory(item.category);
-  // Display the original snapshot. Never match a renamed or archived category by name.
-  const linked =
-    category?.id === item.category_id &&
-    category?.user_id === item.user_id &&
-    category?.type === (income ? 'income' : 'expense')
-      ? category
-      : undefined;
-  const icon =
-    linked?.icon && Object.prototype.hasOwnProperty.call(MaterialIcon.glyphMap, linked.icon)
-      ? linked.icon
-      : getIconForCategory(label);
-  const accent = income ? '#107048' : '#B42318';
-  const timestamp = entryTimestamp(item);
-  const date = Number.isFinite(timestamp) ? dateFormat.format(timestamp) : 'Date unavailable';
-  const pending = item.need_sync === 1 || item.sync_status === 0;
-  const amount = hideAmount ? '••••' : formatEntry(item, locale);
-  const edit = () => onEdit(item);
-  const remove = () => onDelete?.(item.local_id);
-  const row = (
-    <View style={styles.card}>
-      <TouchableOpacity
-        style={styles.body}
-        activeOpacity={0.72}
-        accessibilityRole="button"
-        accessibilityLabel={[
-          'Edit ' + (income ? 'income' : 'expense'),
-          label,
-          amount,
-          item.note,
-          date,
-          pending ? 'Pending sync' : null,
-        ]
-          .filter(Boolean)
-          .join(', ')}
-        onPress={edit}
+  enableSwipe = true,
+  compact = false,
+}) => {
+  const anim = useRef(new Animated.Value(0.9)).current;
+
+  useEffect(() => {
+    Animated.spring(anim, {
+      toValue: 1,
+      useNativeDriver: true,
+      friction: 6,
+    }).start();
+  }, []);
+
+  const hasSwipeActions = Boolean(onEdit || onDelete);
+  const shouldSwipe = enableSwipe && hasSwipeActions;
+
+  const renderLeftActions = () =>
+    onEdit ? (
+      <RectButton
+        style={[styles.swipeAction, { backgroundColor: '#1E88E5' }]}
+        onPress={() => onEdit?.(item)}
       >
-        <View
-          style={[
-            styles.icon,
-            {
-              backgroundColor: linked?.color
-                ? linked.color + '24'
-                : income
-                  ? colors.accentGreenSoft
-                  : colors.accentRedSoft,
-            },
-          ]}
-        >
-          <MaterialIcon name={icon as IconName} size={21} color={linked?.color || accent} />
-        </View>
-        <View style={styles.details}>
-          <View style={styles.heading}>
-            <Text style={styles.title} numberOfLines={2}>
-              {label}
-            </Text>
-            <Text style={[styles.amount, { color: accent }]}>
-              {income ? '+' : '−'}
-              {amount}
-            </Text>
+        <MaterialIcon name="edit" size={24} color="#fff" />
+        <RNText style={styles.swipeText}>Edit</RNText>
+      </RectButton>
+    ) : null;
+
+  const renderRightActions = () =>
+    onDelete ? (
+      <RectButton
+        style={[styles.swipeAction, { backgroundColor: '#D32F2F' }]}
+        onPress={() => onDelete?.(item.local_id)}
+      >
+        <MaterialIcon name="delete" size={24} color="#fff" />
+        <RNText style={styles.swipeText}>Delete</RNText>
+      </RectButton>
+    ) : null;
+
+  const cardStyles: ViewStyle[] = [styles.card];
+  if (compact) cardStyles.push(styles.cardCompact);
+
+  const cardContent = (
+    <Animated.View style={{ transform: [{ scale: anim }] }}>
+      <AppCard style={cardStyles}>
+        <View style={styles.row}>
+          {/* ICON */}
+          <View
+            style={[
+              styles.iconContainer,
+              { backgroundColor: isIncome(item.type) ? '#E8F5E9' : '#FDECEA' },
+            ]}
+          >
+            <MaterialIcon
+              name={isIncome(item.type) ? 'arrow-downward' : 'arrow-upward'}
+              size={26}
+              color={isIncome(item.type) ? '#2E7D32' : '#C62828'}
+            />
           </View>
-          {item.note ? (
-            <Text style={styles.note} numberOfLines={2}>
-              {item.note}
+
+          {/* MAIN CONTENT */}
+          <View style={styles.middleContent}>
+            <Text style={styles.categoryText}>{ensureCategory(item.category)}</Text>
+            <Text style={styles.noteText}>{item.note || 'No description'}</Text>
+          </View>
+
+          {/* RIGHT SIDE */}
+          <View style={styles.rightSide}>
+            <Text
+              style={[styles.amountText, { color: isIncome(item.type) ? '#2E7D32' : '#C62828' }]}
+            >
+              {isIncome(item.type) ? '+' : '-'}₹{Number(item.amount).toFixed(2)}
             </Text>
-          ) : null}
-          <View style={styles.meta}>
-            <Text style={styles.date}>{date}</Text>
-            {pending ? (
-              <View style={styles.pending}>
-                <MaterialIcon name="access-time" size={14} color="#92400E" />
-                <Text style={styles.pendingText}>Pending sync</Text>
+
+            <RNText style={styles.dateText}>
+              {formatDate(item.date || item.created_at, 'DD MMM YYYY')}
+            </RNText>
+
+            {/* Sync badge */}
+            {item && item.sync_status !== undefined && (
+              <View style={{ marginTop: 6, alignItems: 'center' }}>
+                {item.sync_status === 1 ? (
+                  <MaterialIcon name="check-circle" size={14} color="#10B981" />
+                ) : item.sync_status === 0 ? (
+                  <MaterialIcon name="access-time" size={14} color="#F59E0B" />
+                ) : item.sync_status === 2 ? (
+                  <MaterialIcon name="delete" size={14} color="#EF4444" />
+                ) : null}
               </View>
-            ) : item.sync_status === 1 ? (
-              <MaterialIcon name="check-circle" size={14} color="#107048" />
-            ) : null}
+            )}
+
+            {/* ACTION ICONS: Only show if handlers are provided */}
+            {(onEdit || onDelete) && (
+              <View style={styles.actionsRow}>
+                {onEdit && (
+                  <TouchableOpacity onPress={() => onEdit(item)} style={styles.iconButton}>
+                    <MaterialIcon name="edit" size={18} color="#444" />
+                  </TouchableOpacity>
+                )}
+                {onDelete && (
+                  <TouchableOpacity
+                    onPress={() => onDelete(item.local_id)}
+                    style={[styles.iconButton, { marginLeft: 12 }]}
+                  >
+                    <MaterialIcon name="delete" size={18} color="#D32F2F" />
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
           </View>
         </View>
-      </TouchableOpacity>
-      {onDelete && (
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={'Delete ' + label + ' transaction'}
-          style={styles.delete}
-          onPress={remove}
-        >
-          <MaterialIcon name="delete-outline" size={21} color={colors.subtleText} />
-        </TouchableOpacity>
-      )}
-    </View>
+      </AppCard>
+    </Animated.View>
   );
 
-  return onDelete ? (
-    <SwipeableTransactionRow styles={styles} onEdit={edit} onDelete={remove}>
-      {row}
-    </SwipeableTransactionRow>
-  ) : (
-    <View style={styles.swipeContainer}>{row}</View>
+  if (!shouldSwipe) return cardContent;
+
+  return (
+    <Swipeable
+      overshootLeft={false}
+      overshootRight={false}
+      renderLeftActions={renderLeftActions}
+      renderRightActions={renderRightActions}
+      enabled={shouldSwipe}
+    >
+      {cardContent}
+    </Swipeable>
+  );
+};
+
+const TransactionCard = React.memo(TransactionCardInner, (prev, next) => {
+  // shallow compare item id and a few stable props to avoid unnecessary re-renders
+  try {
+    if (prev.item && next.item) {
+      if (prev.item.local_id !== next.item.local_id) return false;
+      if (prev.item.amount !== next.item.amount) return false;
+      if (prev.item.updated_at !== next.item.updated_at) return false;
+      if (prev.item.type !== next.item.type) return false;
+    }
+  } catch (e) {}
+  // assume handlers stable (caller should memoize) — otherwise re-render
+  return (
+    prev.onEdit === next.onEdit &&
+    prev.onDelete === next.onDelete &&
+    prev.enableSwipe === next.enableSwipe &&
+    prev.compact === next.compact
   );
 });
 
+export default TransactionCard;
+
+/* ------------------------------------
+               STYLES
+-------------------------------------*/
 const styles = StyleSheet.create({
-  swipeContainer: { marginBottom: 10, borderRadius: 16, overflow: 'hidden' },
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.border,
+    marginHorizontal: 12,
+    marginVertical: 8,
+    paddingVertical: 12,
     borderRadius: 16,
+
+    shadowColor: '#000',
+    shadowOpacity: 0.08,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
-  body: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14 },
-  icon: { height: 38, width: 38, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
-  details: { flex: 1, gap: 4 },
-  heading: {
+  cardCompact: {
+    marginHorizontal: 0,
+  },
+
+  row: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    columnGap: 8,
-    rowGap: 3,
-  },
-  title: { fontSize: 15, fontWeight: '700', color: colors.text, maxWidth: '100%' },
-  amount: { fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'], maxWidth: '100%' },
-  note: { fontSize: 13, color: colors.subtleText },
-  meta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  date: { color: colors.muted, fontSize: 12, flexShrink: 1 },
-  pending: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  pendingText: { fontSize: 12, color: '#92400E' },
-  delete: { width: 44, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  leftAction: {
-    width: 80,
-    backgroundColor: '#B42318',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
-    marginRight: 8,
   },
-  rightAction: {
-    width: 80,
-    backgroundColor: colors.primary,
+
+  iconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    justifyContent: 'center',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
-    marginLeft: 8,
+    marginRight: 14,
   },
-  actionText: { color: colors.white, fontSize: 12, fontWeight: '600', marginTop: 4 },
+
+  middleContent: {
+    flex: 1,
+  },
+
+  categoryText: {
+    fontSize: font(15),
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+
+  noteText: {
+    marginTop: 4,
+    fontSize: font(13),
+    color: '#6B7280',
+  },
+
+  rightSide: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+
+  amountText: {
+    fontWeight: '700',
+    fontSize: font(15),
+  },
+
+  dateText: {
+    fontSize: font(12),
+    color: '#94A3B8',
+    marginTop: 6,
+  },
+
+  actionsRow: {
+    flexDirection: 'row',
+    marginTop: 10,
+  },
+
+  iconButton: {
+    padding: 6,
+    borderRadius: 6,
+    backgroundColor: '#F3F4F6',
+  },
+
+  swipeAction: {
+    width: 80,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  swipeText: {
+    color: '#fff',
+    marginTop: 4,
+    fontSize: 12,
+  },
 });

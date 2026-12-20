@@ -26,18 +26,16 @@ import dayjs from 'dayjs';
 import { useEntries } from '../hooks/useEntries';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
-import { CategoryCatalog } from '../components/CategoryPickerModal';
-import CurrencyPickerModal from '../components/CurrencyPickerModal';
-import { useFinancePreferences } from '../hooks/useFinancePreferences';
+import runInBackground from '../utils/background';
+import CategoryPickerModal from '../components/CategoryPickerModal';
 import { colors } from '../utils/design';
+import { ALLOWED_CATEGORIES, DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
 import ScreenHeader from '../components/ScreenHeader';
 import { isIncome, toCanonical } from '../utils/transactionType';
 import { getTransactionByLocalId, TransactionRow } from '../db/transactions';
 import { enableLegacyLayoutAnimations } from '../utils/layoutAnimation';
 import { getSession } from '../db/session';
-import { getIsSigningOut } from '../utils/authBoundary';
-import { dateAsIso } from '../db/entries';
-import { currencyScale, entryDecimal, inputAmount } from '../utils/money';
+import { subscribeSession } from '../utils/sessionEvents';
 
 enableLegacyLayoutAnimations();
 
@@ -71,21 +69,29 @@ const AddEntryScreen: React.FC = () => {
   const navigation = useNavigation();
   const route = useRoute<AddEntryRouteProp>();
   const insets = useSafeAreaInsets();
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const scrollRef = useRef<ScrollView>(null);
 
   const { user } = useAuth();
-  const effectiveUserId = user?.id ?? null;
+  const [fallbackSession, setFallbackSession] = useState<any>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    getSession().then((s) => {
+      if (mounted) setFallbackSession(s);
+    });
+    const unsub = subscribeSession((s) => {
+      if (mounted) setFallbackSession(s);
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  // Use Clerk ID if available, otherwise fallback to stored session ID (offline mode)
+  const effectiveUserId = user?.id || fallbackSession?.clerk_id || fallbackSession?.id;
+
   const { addEntry, updateEntry } = useEntries(effectiveUserId);
-  const {
-    preferences,
-    categories,
-    settingsReady,
-    settingsError,
-    catalogReady,
-    catalogError,
-    editCategory,
-    retry,
-  } = useFinancePreferences();
   const { showToast } = useToast();
 
   // Params
@@ -94,21 +100,13 @@ const AddEntryScreen: React.FC = () => {
   const initialType = isIncome(route.params?.type) ? 1 : 0;
 
   // --- STATE ---
-  const [original, setOriginal] = useState<TransactionRow | null>(null);
-  const editingLocalId = original?.id ?? null;
-  const originalAmount = useRef('');
-  const originalDate = useRef<number | null>(null);
+  const [editingLocalId, setEditingLocalId] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [typeIndex, setTypeIndex] = useState(initialType);
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [currencyOverride, setCurrencyOverride] = useState<string | null>(null);
-  const displayCurrency = editingParamId
-    ? original?.currency || 'INR'
-    : (currencyOverride ?? preferences.currency);
+  const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [date, setDate] = useState<Date>(new Date());
   const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
 
   // Prevent duplicate pending-sync prompts (e.g., due to re-renders/StrictMode in dev)
   const pendingPromptShowingRef = useRef(false);
@@ -121,7 +119,6 @@ const AddEntryScreen: React.FC = () => {
 
   // Modals
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
-  const [currencyModalVisible, setCurrencyModalVisible] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
   // --- ANIMATIONS ---
@@ -130,17 +127,6 @@ const AddEntryScreen: React.FC = () => {
   const colorAnim = useRef(new Animated.Value(initialType)).current;
 
   const activeType = typeConfigs[typeIndex];
-  const canonicalType: TransactionRow['type'] = toCanonical(activeType.value);
-  const activeCategories = categories.filter(
-    (row) => row.type === canonicalType && !row.archived_at
-  );
-  const originalCategory = original?.type === canonicalType && categoryId === null;
-  const selectedCategory = categoryId
-    ? activeCategories.find((row) => row.id === categoryId)
-    : undefined;
-  const categoryLabel = originalCategory
-    ? original?.category || 'Uncategorized'
-    : selectedCategory?.name || 'Choose category';
   const footerBottomPad = Math.max(insets.bottom, 12);
 
   // Dynamic Theme Interpolation
@@ -181,56 +167,99 @@ const AddEntryScreen: React.FC = () => {
     }).start();
   }, [typeIndex, colorAnim]);
 
-  // Load the original values without rewriting old labels, currency, or money.
+  // Helper to parse dates safely
+  const parseToDate = (v: any): Date => {
+    return dayjs(v).toDate();
+  };
+
+  // Load Data for Editing (fresh read from SQLite)
   useEffect(() => {
     let cancelled = false;
-    if (!editingParamId || !effectiveUserId) return;
 
-    const loadOriginal = (row: TransactionRow) => {
-      if (cancelled) return;
-      let label: string;
-      try {
-        label = entryDecimal(row);
-      } catch {
-        label = String(row.amount ?? '');
-      }
-      const iso = dateAsIso(row.date) ?? dateAsIso(row.created_at);
-      const originalDateValue = iso ? new Date(iso) : new Date();
-      originalAmount.current = label;
-      originalDate.current = originalDateValue.getTime();
-      setAmount(label);
-      setNote(row.note ?? '');
-      setTypeIndex(isIncome(row.type) ? 1 : 0);
-      setCategoryId(null);
-      setDate(originalDateValue);
-      setOriginal(row);
-    };
+    if (!editingParamId) return;
 
-    void (async () => {
+    (async () => {
       try {
-        const row = await getTransactionByLocalId(String(editingParamId), effectiveUserId);
+        const row = await getTransactionByLocalId(String(editingParamId));
         if (cancelled) return;
-        if (!row || row.deleted_at || row.sync_status === 2) {
-          showToast('Transaction is not available.', 'error');
+
+        if (!row) {
+          showToast('Transaction not found.', 'error');
           navigation.goBack();
           return;
         }
-        if (row.need_sync !== 1 || allowUnsyncedEditRef.current) {
-          loadOriginal(row);
-        } else if (!pendingPromptShowingRef.current) {
-          pendingPromptShowingRef.current = true;
-          Alert.alert('Pending changes', 'This transaction has unsynced changes. Edit anyway?', [
-            { text: 'Cancel', style: 'cancel', onPress: () => navigation.goBack() },
-            {
-              text: 'Edit',
-              onPress: () => {
-                allowUnsyncedEditRef.current = true;
-                loadOriginal(row);
-              },
-            },
-          ]);
+
+        // Tombstone guard
+        if (row.deleted_at || row.sync_status === 2) {
+          showToast('This transaction is deleted and cannot be edited.', 'error');
+          navigation.goBack();
+          return;
         }
-      } catch {
+
+        // Optional: warn if the row has pending local changes
+        if (row.need_sync === 1) {
+          if (allowUnsyncedEditRef.current) {
+            setAmount(String(row.amount ?? ''));
+            setNote(row.note ?? '');
+            setTypeIndex(isIncome(row.type) ? 1 : 0);
+            setCategory(ensureCategory(row.category));
+            const d = row.date || row.created_at;
+            setDate(parseToDate(d));
+            setEditingLocalId(String(row.id));
+            return;
+          }
+
+          if (!pendingPromptShowingRef.current) {
+            pendingPromptShowingRef.current = true;
+            Alert.alert(
+              'Pending changes',
+              'This transaction has unsynced changes. Edit anyway?',
+              [
+                {
+                  text: 'Cancel',
+                  style: 'cancel',
+                  onPress: () => {
+                    pendingPromptShowingRef.current = false;
+                    navigation.goBack();
+                  },
+                },
+                {
+                  text: 'Edit',
+                  onPress: () => {
+                    pendingPromptShowingRef.current = false;
+                    allowUnsyncedEditRef.current = true;
+                    if (cancelled) return;
+                    setAmount(String(row.amount ?? ''));
+                    setNote(row.note ?? '');
+                    setTypeIndex(isIncome(row.type) ? 1 : 0);
+                    setCategory(ensureCategory(row.category));
+                    const d = row.date || row.created_at;
+                    setDate(parseToDate(d));
+                    setEditingLocalId(String(row.id));
+                  },
+                },
+              ],
+              {
+                cancelable: true,
+                onDismiss: () => {
+                  pendingPromptShowingRef.current = false;
+                  navigation.goBack();
+                },
+              }
+            );
+          }
+          return;
+        }
+
+        setAmount(String(row.amount ?? ''));
+        setNote(row.note ?? '');
+        setTypeIndex(isIncome(row.type) ? 1 : 0);
+        setCategory(ensureCategory(row.category));
+
+        const d = row.date || row.created_at;
+        setDate(parseToDate(d));
+        setEditingLocalId(String(row.id));
+      } catch (e) {
         if (cancelled) return;
         showToast('Failed to load transaction.', 'error');
         navigation.goBack();
@@ -240,16 +269,17 @@ const AddEntryScreen: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [editingParamId, effectiveUserId, navigation, showToast]);
+  }, [editingParamId, navigation, showToast]);
 
+  // Reset form when opened in Add mode (no editing param)
   useEffect(() => {
     if (!editingParamId) {
-      setOriginal(null);
+      setEditingLocalId(null);
       setAmount('');
       setNote('');
+      // If user navigated via "Add Income" button, respect that type
       setTypeIndex(isIncome(route.params?.type) ? 1 : 0);
-      setCategoryId(null);
-      setCurrencyOverride(null);
+      setCategory(DEFAULT_CATEGORY);
       setDate(new Date());
       setSaving(false);
     }
@@ -265,7 +295,7 @@ const AddEntryScreen: React.FC = () => {
         } catch (e) {
           // ignore navigation errors
         }
-        setOriginal(null);
+        setEditingLocalId(null);
         setSaving(false);
       };
     }, [navigation])
@@ -273,101 +303,55 @@ const AddEntryScreen: React.FC = () => {
 
   // --- HANDLERS ---
 
-  const handleSave = async () => {
-    if (savingRef.current) return;
+  const handleSave = () => {
+    if (saving) return;
+
+    // Robustness: Allow save if we have ANY valid user identity (online or offline fallback).
+    // The useEntries hook will handle queueing it for sync.
     if (!effectiveUserId) {
       showToast('Please sign in to save transactions.', 'error');
       return;
     }
-    if (editingParamId && !original) return;
-    if (!editingParamId && (!settingsReady || !catalogReady)) {
-      showToast('Open your transaction preferences before saving.', 'error');
-      return;
-    }
-    if (!originalCategory && !selectedCategory) {
-      Alert.alert('Choose a category', 'Select an active category for this transaction type.');
+
+    // Clean Amount Input (remove commas, spaces)
+    const cleanAmount = amount.replace(/,/g, '').trim();
+    const parsedAmount = parseFloat(cleanAmount);
+
+    if (!cleanAmount || isNaN(parsedAmount) || parsedAmount <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than 0.');
       return;
     }
 
-    const amountChanged = !original || amount.trim() !== originalAmount.current;
-    let money: ReturnType<typeof inputAmount> | undefined;
-    if (amountChanged) {
-      try {
-        money = inputAmount(amount, displayCurrency, preferences.locale);
-      } catch {
-        let detail = 'Enter a positive amount without grouping separators.';
-        try {
-          const places = currencyScale(displayCurrency);
-          detail =
-            places === 0
-              ? `${displayCurrency} accepts whole amounts only.`
-              : `Enter a positive ${displayCurrency} amount with up to ${places} decimal places. Do not use grouping separators.`;
-        } catch {}
-        Alert.alert('Check the amount', detail);
-        return;
-      }
-    }
-
-    const category = selectedCategory
-      ? { category: selectedCategory.name, category_id: selectedCategory.id }
-      : {};
-    const changes: Partial<
-      Pick<TransactionRow, 'type' | 'category' | 'category_id' | 'note' | 'date'>
-    > = {
-      ...(original?.type === canonicalType ? {} : { type: canonicalType }),
-      ...category,
-      ...(note === (original?.note ?? '') ? {} : { note: note.trim() }),
-      ...(date.getTime() === originalDate.current ? {} : { date: date.toISOString() }),
+    const payload = {
+      amount: parsedAmount,
+      type: toCanonical(activeType.value),
+      category: ensureCategory(category),
+      note: note.trim(),
+      currency: 'INR',
+      date: date.toISOString(),
     };
 
-    savingRef.current = true;
+    showToast(editingLocalId ? 'Updating transaction...' : 'Saving transaction...');
     setSaving(true);
-    try {
-      const session = await getSession();
-      if (
-        getIsSigningOut() ||
-        session?.id !== effectiveUserId ||
-        session?.clerk_id !== user?.clerk_id
-      ) {
-        throw new Error('Account changed. Reopen this transaction.');
-      }
-      if (editingLocalId && original) {
-        // Do not pass currency (or even its REAL projection) on a metadata-only edit.
-        const amountEdit = money && {
-          amount: money.amount,
-          amount_minor: money.amount_minor,
-          amount_scale: money.amount_scale,
-        };
-        const updates = { ...changes, ...amountEdit };
-        if (Object.keys(updates).length) {
-          await updateEntry({
-            local_id: editingLocalId,
-            updates: { ...updates, updated_at: original.updated_at },
-          });
-          showToast('Transaction updated');
+
+    // Perform the write in background; navigate back only after the local write completes
+    runInBackground(async () => {
+      try {
+        if (editingLocalId) {
+          await updateEntry({ local_id: editingLocalId, updates: payload });
+          showToast('Updated successfully');
+        } else {
+          await addEntry({ local_id: uuidv4(), ...payload });
+          showToast('Transaction saved');
         }
-      } else if (money && selectedCategory) {
-        await addEntry({
-          local_id: uuidv4(),
-          type: canonicalType,
-          category: selectedCategory.name,
-          category_id: selectedCategory.id,
-          note: note.trim(),
-          date: date.toISOString(),
-          ...money,
-        });
-        showToast('Transaction saved');
+        // Navigate back on success
+        navigation.goBack();
+      } catch (err) {
+        console.error(err);
+        showToast('Failed to save. Please try again.', 'error');
+        setSaving(false); // Re-enable button on error
       }
-      navigation.goBack();
-    } catch (reason) {
-      showToast(
-        reason instanceof Error ? reason.message : 'Failed to save. Please try again.',
-        'error'
-      );
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+    });
   };
 
   const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
@@ -380,7 +364,7 @@ const AddEntryScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F8FAFC'} />
 
       <ScreenHeader
         title={editingLocalId ? 'Edit Transaction' : 'New Transaction'}
@@ -418,10 +402,7 @@ const AddEntryScreen: React.FC = () => {
                         style={[styles.toggleBtn, isActive && styles.toggleBtnActive]}
                         onPress={() => {
                           LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                          if (idx !== typeIndex) {
-                            setCategoryId(null);
-                            setTypeIndex(idx);
-                          }
+                          setTypeIndex(idx);
                         }}
                       >
                         <MaterialIcon
@@ -447,66 +428,33 @@ const AddEntryScreen: React.FC = () => {
               <Animated.View
                 style={[styles.amountCard, { backgroundColor: themeBg, borderColor: themeBorder }]}
               >
-                <Text style={[styles.inputLabel, { color: activeType.color }]}>
-                  {editingParamId ? 'AMOUNT · ORIGINAL CURRENCY' : 'AMOUNT'}
-                </Text>
+                <Text style={[styles.inputLabel, { color: activeType.color }]}>AMOUNT</Text>
                 <View style={styles.amountInputRow}>
-                  <Pressable
-                    accessibilityRole={editingParamId ? 'text' : 'button'}
-                    accessibilityLabel={
-                      editingParamId
-                        ? 'Original currency: ' + displayCurrency
-                        : 'Change currency: ' + displayCurrency
-                    }
-                    disabled={!!editingParamId || !settingsReady || saving}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setCurrencyModalVisible(true);
-                    }}
-                    style={styles.currencyControl}
-                  >
-                    <Animated.Text style={[styles.currencySymbol, { color: themeColor }]}>
-                      {editingParamId && !original
-                        ? '—'
-                        : settingsReady || editingParamId
-                          ? displayCurrency
-                          : '—'}
-                    </Animated.Text>
-                    {!editingParamId && (
-                      <MaterialIcon name="expand-more" size={19} color={activeType.color} />
-                    )}
-                  </Pressable>
+                  <Animated.Text style={[styles.currencySymbol, { color: themeColor }]}>
+                    ₹
+                  </Animated.Text>
                   <TextInput
                     value={amount}
                     onChangeText={setAmount}
                     placeholder="0"
                     placeholderTextColor="rgba(0,0,0,0.2)"
-                    keyboardType="decimal-pad"
+                    keyboardType="numeric"
                     style={[styles.amountInput, { color: activeType.color }]}
-                    accessibilityLabel={`Amount in ${displayCurrency}`}
+                    autoFocus={!editingLocalId} // Only auto-focus on fresh entry
                   />
                 </View>
               </Animated.View>
 
               {/* 3. DETAILS GRID */}
               <View style={styles.gridContainer}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={'Choose category: ' + categoryLabel}
-                  disabled={!catalogReady || (!!editingParamId && !original) || saving}
-                  style={styles.gridCard}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    setCategoryModalVisible(true);
-                  }}
-                >
+                <Pressable style={styles.gridCard} onPress={() => setCategoryModalVisible(true)}>
                   <View style={styles.gridIconBg}>
                     <MaterialIcon name="category" size={22} color={colors.primary || '#2563EB'} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.gridLabel}>Category</Text>
                     <Text style={styles.gridValue} numberOfLines={1}>
-                      {categoryLabel}
+                      {category}
                     </Text>
                   </View>
                   <MaterialIcon name="chevron-right" size={24} color={colors.border || '#E2E8F0'} />
@@ -545,49 +493,34 @@ const AddEntryScreen: React.FC = () => {
                 </View>
               </View>
 
-              {settingsError || catalogError ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void retry()}
-                  style={styles.preferencesError}
-                >
-                  <Text style={styles.chipText}>Preferences couldn't load. Tap to try again.</Text>
-                </Pressable>
-              ) : (
-                activeCategories.length > 0 && (
-                  <>
-                    <Text style={styles.sectionTitle}>Quick select</Text>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.chipScroll}
-                    >
-                      {activeCategories.slice(0, 8).map((choice) => {
-                        const selected = categoryId === choice.id;
-                        return (
-                          <Pressable
-                            key={choice.id}
-                            accessibilityRole="radio"
-                            accessibilityState={{ checked: selected }}
-                            style={[
-                              styles.chip,
-                              selected && {
-                                backgroundColor: activeType.color,
-                                borderColor: activeType.color,
-                              },
-                            ]}
-                            onPress={() => setCategoryId(choice.id)}
-                          >
-                            <Text style={[styles.chipText, selected && { color: 'white' }]}>
-                              {choice.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
-                  </>
-                )
-              )}
+              {/* 5. QUICK CATEGORIES */}
+              <Text style={styles.sectionTitle}>Quick Select</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.chipScroll}
+              >
+                {ALLOWED_CATEGORIES.map((cat) => (
+                  <Pressable
+                    key={cat}
+                    style={[
+                      styles.chip,
+                      category === cat && {
+                        backgroundColor: activeType.color,
+                        borderColor: activeType.color,
+                      },
+                    ]}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setCategory(cat);
+                    }}
+                  >
+                    <Text style={[styles.chipText, category === cat && { color: 'white' }]}>
+                      {cat}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
             </Animated.View>
           </ScrollView>
 
@@ -597,11 +530,7 @@ const AddEntryScreen: React.FC = () => {
               title={editingLocalId ? 'Update Transaction' : 'Add Transaction'}
               onPress={handleSave}
               loading={saving}
-              disabled={
-                saving ||
-                (!!editingParamId && !original) ||
-                (!editingParamId && (!settingsReady || !catalogReady))
-              }
+              disabled={saving}
               icon={
                 <MaterialIcon name="check" size={22} color="white" style={{ marginRight: 8 }} />
               }
@@ -613,31 +542,12 @@ const AddEntryScreen: React.FC = () => {
       </KeyboardAvoidingView>
 
       {/* --- MODALS --- */}
-      <CategoryCatalog
-        visible={categoryModalVisible && catalogReady}
-        type={canonicalType}
-        categories={categories}
-        selected={categoryId ?? (originalCategory ? original?.category_id : null)}
-        editCategory={editCategory}
+      <CategoryPickerModal
+        visible={categoryModalVisible}
         onClose={() => setCategoryModalVisible(false)}
-        onSelect={(choice) => {
-          setCategoryId(
-            original?.type === canonicalType && original.category_id === choice.id
-              ? null
-              : choice.id
-          );
+        onSelect={(c) => {
+          setCategory(c);
           setCategoryModalVisible(false);
-        }}
-      />
-      <CurrencyPickerModal
-        visible={currencyModalVisible && settingsReady && !editingParamId}
-        title="Currency for this transaction"
-        currency={displayCurrency}
-        locale={preferences.locale}
-        onClose={() => setCurrencyModalVisible(false)}
-        onSelect={(code) => {
-          setCurrencyOverride(code);
-          setCurrencyModalVisible(false);
         }}
       />
 
@@ -659,15 +569,7 @@ export default AddEntryScreen;
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.background || '#F8FAFC' },
-  currencyControl: { flexDirection: 'row', alignItems: 'center', minHeight: 48 },
-  preferencesError: { minHeight: 48, justifyContent: 'center' },
-  contentWrapper: {
-    flex: 1,
-    justifyContent: 'space-between',
-    width: '100%',
-    maxWidth: 640,
-    alignSelf: 'center',
-  },
+  contentWrapper: { flex: 1, justifyContent: 'space-between' },
   scrollContent: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 40 },
 
   /* TOGGLE */
@@ -709,15 +611,8 @@ const styles = StyleSheet.create({
   },
   inputLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginBottom: 8, opacity: 0.8 },
   amountInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  currencySymbol: { fontSize: 22, fontWeight: '700', marginRight: 8 },
-  amountInput: {
-    fontSize: 36,
-    fontWeight: '800',
-    flex: 1,
-    minWidth: 0,
-    textAlign: 'center',
-    padding: 0,
-  },
+  currencySymbol: { fontSize: 32, fontWeight: '700', marginRight: 4 },
+  amountInput: { fontSize: 42, fontWeight: '800', minWidth: 100, textAlign: 'center', padding: 0 },
 
   /* GRID */
   gridContainer: { gap: 12, marginBottom: 24 },

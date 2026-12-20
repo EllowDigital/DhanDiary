@@ -2,7 +2,6 @@ import { executeSqlAsync } from '../db/sqlite';
 import { upsertTransactionFromRemote } from '../db/transactions';
 import { query as neonQuery, getNeonHealth } from '../api/neonClient';
 import { getSession } from '../db/session';
-import { currencyScale, decimalToMinorUnits, legacyCurrency } from '../utils/money';
 import { throwIfSyncCancelled } from './syncCancel';
 
 const isUuid = (s: any) =>
@@ -184,7 +183,7 @@ export async function pullFromNeon(options?: {
         });
     } catch (e) {}
 
-    let remoteRows: Array<any>;
+    let remoteRows: Array<any> = [];
     try {
       const params = [userId, pageCursorUpdatedAtMs || 0, pageCursorId || null];
       remoteRows = (await neonQuery(sql, params)) || [];
@@ -243,20 +242,15 @@ export async function pullFromNeon(options?: {
           const remoteUpdatedAt = Number(remote.updated_at || 0);
           const remoteServerVersion = Number(remote.server_version || 0);
 
-          if (remote.user_id !== userId) throw new Error('Remote transaction owner mismatch.');
-          const currency = legacyCurrency(remote.currency);
-          const scale = currencyScale(currency);
-          const units = decimalToMinorUnits(String(remote.amount), scale);
           await upsertTransactionFromRemote({
             id: remote.id,
             user_id: remote.user_id,
-            amount_minor: units.toString(),
-            amount_scale: scale,
+            amount: remote.amount,
             type: remote.type,
             category: remote.category ?? null,
             note: remote.note ?? null,
             date: remote.date ?? null,
-            currency,
+            currency: remote.currency ?? 'INR',
             created_at: remote.created_at
               ? new Date(Number(remote.created_at)).toISOString()
               : new Date(remoteUpdatedAt || Date.now()).toISOString(),

@@ -22,7 +22,6 @@ class UpdateManager {
   private appStateSub: any = null;
   private netInfoSub: (() => void) | null = null;
   private isBusy = false;
-  private wasConnected = false;
 
   // Configuration
   private MIN_CHECK_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
@@ -75,10 +74,7 @@ class UpdateManager {
   };
 
   private handleConnectivityChange = (state: any) => {
-    const connected = Boolean(state.isConnected && state.isInternetReachable);
-    const restored = connected && !this.wasConnected;
-    this.wasConnected = connected;
-    if (restored) {
+    if (state.isConnected && state.isInternetReachable) {
       this.log('Network restored, attempting check...');
       this.checkForUpdateBackground().catch(() => {});
     }

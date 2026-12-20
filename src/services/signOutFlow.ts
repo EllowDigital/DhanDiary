@@ -1,5 +1,7 @@
-import { clearSession, getOrCreateLocalOwner, getSession, setNoGuestMode } from '../db/session';
+import AsyncStorageNative from '@react-native-async-storage/async-storage';
+import AsyncStorage from '../utils/AsyncStorageWrapper';
 import { clearTokenCache } from '../utils/tokenCache';
+import { clearBiometricSettings } from '../utils/biometricSettings';
 import { setIsSigningOut } from '../utils/authBoundary';
 import {
   resetBiometricSessionAll,
@@ -50,19 +52,55 @@ export const performHardSignOut = async (deps: HardSignOutDeps) => {
 
     report('Signing out...');
 
-    // Anchor a legacy device owner before clearing the only persisted session pointer.
-    const session = await getSession();
-    if (session?.clerk_id) await getOrCreateLocalOwner(session.clerk_id);
-    await deps.clerkSignOut();
-    await Promise.all([clearSession(true), clearTokenCache(), setNoGuestMode(true)]);
+    // 2) CLEAR AUTH SESSION & 3) CLEAR LOCAL STATE (PARALLEL FOR SPEED)
+    // We run independent robust cleanup tasks in parallel to minimize "frozen" feel.
 
-    // Clear only in-memory auth/UI state. The database, device preferences and
-    // pending records must survive sign-out and be accessible only to their owner.
-    resetBiometricSessionAll();
-    resetBiometricSession();
-    setBiometricEnabledSession(false);
-    const { clearQueryCache } = require('../utils/queryClientHolder');
-    await clearQueryCache();
+    const signOutPromise = (async () => {
+      try {
+        await deps.clerkSignOut();
+      } catch (e) {
+        /* best effort */
+      }
+      await clearTokenCache();
+    })();
+
+    const cleanupPromise = (async () => {
+      // Reset biometric session state immediately.
+      resetBiometricSessionAll();
+      resetBiometricSession();
+      setBiometricEnabledSession(false);
+
+      // Wipe SQLite content (keep schema intact).
+      try {
+        const db = await import('../db/sqlite');
+        if (typeof db.wipeLocalData === 'function') await db.wipeLocalData();
+        if (typeof db.initDB === 'function') await db.initDB();
+      } catch (e) {
+        /* best-effort */
+      }
+
+      // Clear persisted storage.
+      try {
+        await AsyncStorageNative.clear();
+      } catch (e) {}
+      try {
+        await AsyncStorage.clear();
+      } catch (e) {}
+
+      // Clear persisted biometric flags.
+      await clearBiometricSettings();
+
+      // Clear query cache
+      try {
+        const holder = require('../utils/queryClientHolder');
+        if (holder && typeof holder.clearQueryCache === 'function') {
+          await holder.clearQueryCache();
+        }
+      } catch (e) {}
+    })();
+
+    // improved feedback: wait for both
+    await Promise.all([signOutPromise, cleanupPromise]);
 
     report('Finalizing...');
 
@@ -76,7 +114,7 @@ export const performHardSignOut = async (deps: HardSignOutDeps) => {
       await notifySessionChanged();
     } catch (e) {}
 
-    // Give callers a chance to persist flags after session clear but before navigation.
+    // Give callers a chance to persist flags after storage wipe but before navigation.
     try {
       if (typeof deps.beforeNavigate === 'function') {
         await deps.beforeNavigate();

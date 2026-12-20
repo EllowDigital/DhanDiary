@@ -74,11 +74,7 @@ const SystemStatus: React.FC = () => {
   let label: string;
   let tone: 'positive' | 'warning' | 'neutral';
 
-  if (!health.isConfigured) {
-    label = 'Local mode · cloud not configured';
-    dotColor = '#64748B';
-    tone = 'neutral';
-  } else if (!isOnline) {
+  if (!isOnline) {
     label = 'You are offline';
     dotColor = '#EF4444';
     tone = 'warning';
@@ -295,19 +291,16 @@ const AboutScreen: React.FC = () => {
   const handleShare = async () => {
     try {
       const link = await getLatestShareLink();
-      await Share.share({
+      Share.share({
         title: 'DhanDiary',
         message: `Check out DhanDiary! ${link}`,
       });
-    } catch {
-      showToast('Unable to open sharing. Please try again.', 'error');
-    }
+    } catch (e) {}
   };
 
   const infoGrid = useMemo(
     () => [
       { label: 'Version', value: `v${APP_VERSION}` },
-      { label: 'Build', value: String(Constants.expoConfig?.android?.versionCode ?? '—') },
       { label: 'Channel', value: BUILD_TYPE },
       { label: 'Environment', value: __DEV__ ? 'Development' : 'Production', isBadge: true },
       { label: 'Build ID', value: shortId, onPress: copyUpdateId, actionIcon: 'content-copy' },
@@ -317,7 +310,7 @@ const AboutScreen: React.FC = () => {
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
       <View
         style={[

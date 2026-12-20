@@ -1,4 +1,3 @@
-import { waitForIdle } from '../utils/background';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -16,12 +15,12 @@ import {
   useWindowDimensions,
   Animated,
   Easing,
+  InteractionManager,
   Keyboard,
   DevSettings,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useOAuth, useUser, useAuth } from '@clerk/expo';
-import { useSignIn } from '@clerk/expo/legacy';
+import { useSignIn, useOAuth, useUser, useAuth } from '@clerk/clerk-expo';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
@@ -33,7 +32,7 @@ import Constants from 'expo-constants';
 
 // --- CUSTOM IMPORTS ---
 // Ensure these paths match your project structure
-import { type BridgeUser, syncClerkUserToNeon } from '../services/clerkUserSync';
+import { syncClerkUserToNeon } from '../services/clerkUserSync';
 import { saveSession, getSession } from '../db/session';
 import { warmNeonConnection } from '../services/auth';
 import { colors } from '../utils/design';
@@ -310,7 +309,7 @@ const LoginScreen = () => {
     userName?: string | null,
     userImageUrl?: string | null
   ) => {
-    let bridged: BridgeUser | null;
+    let bridged = null as any;
     try {
       bridged = await syncClerkUserToNeon({
         id: userId,
@@ -517,7 +516,9 @@ const LoginScreen = () => {
       // On Android, launching the Custom Tab while the Activity is transitioning
       // can fail with "current activity is no longer available".
       if (Platform.OS === 'android') {
-        await waitForIdle();
+        await new Promise<void>((resolve) =>
+          InteractionManager.runAfterInteractions(() => resolve())
+        );
         if (!isActiveRef.current) {
           setLoading(false);
           return;
@@ -703,7 +704,7 @@ const LoginScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
       <LinearGradient
         colors={['#E0F2FE', '#F0F9FF', '#FFFFFF']}
@@ -1188,7 +1189,7 @@ const styles = StyleSheet.create({
   linkText: { color: '#2563EB', fontWeight: '700', fontSize: 14 },
 
   overlay: {
-    ...StyleSheet.absoluteFill,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(255,255,255,0.95)',
     justifyContent: 'center',
     alignItems: 'center',

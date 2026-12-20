@@ -1,10 +1,9 @@
 import { neon } from '@neondatabase/serverless';
+import Constants from 'expo-constants';
 import NetInfo from '@react-native-community/netinfo';
 
-// Never read database credentials inside the mobile bundle. Legacy query callers
-// fail closed until a verified, authenticated backend transport is implemented.
-const mobileDatabaseUrl = (): string | null => null;
-const NEON_URL = mobileDatabaseUrl();
+// Read NEON_URL from Expo config (app.config.js) -> Constants.expoConfig?.extra
+const NEON_URL = (Constants?.expoConfig?.extra as any)?.NEON_URL || process.env.NEON_URL || null;
 
 // neon() returns an http client. Prefer calling `.query(text, params)` on it.
 const sql = NEON_URL ? neon(NEON_URL) : null;
@@ -170,7 +169,7 @@ export const query = async <T = any>(
   opts?: { retries?: number; timeoutMs?: number }
 ): Promise<T[]> => {
   if (!sql) {
-    throw new Error('Cloud sync is not configured; local transactions remain on this device.');
+    throw new Error('Neon requires internet + NEON_URL');
   }
 
   if (shouldShortCircuit()) {
@@ -225,8 +224,8 @@ export const query = async <T = any>(
         msg.includes('unauthorized') ||
         msg.includes('password authentication failed')
       ) {
-        console.warn('[Neon] Auth failure');
-        throw new Error('Unauthorized', { cause: error });
+        console.warn('[Neon] Auth failure', msg);
+        throw new Error('Unauthorized');
       }
 
       if (
@@ -266,10 +265,13 @@ export const query = async <T = any>(
             msg.includes('invalid input syntax for type uuid') ||
             msg.includes('invalid input syntax for type')
           ) {
-            console.warn('Neon Query encountered an invalid input (suppressed)');
-            throw new Error('Server temporarily unavailable. Please try again later.', {
-              cause: error,
-            });
+            if (typeof __DEV__ !== 'undefined' && __DEV__) {
+              console.error('Neon Query permanent error (invalid input):', error);
+            } else {
+              console.warn('Neon Query encountered an invalid input (suppressed)');
+            }
+            // Throw a generic error in production so UI does not show raw DB details.
+            throw new Error('Server temporarily unavailable. Please try again later.');
           }
 
           if (typeof __DEV__ !== 'undefined' && __DEV__) {

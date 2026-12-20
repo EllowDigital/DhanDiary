@@ -1,5 +1,4 @@
-import { waitForIdle } from './background';
-import { Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState, InteractionManager, Platform } from 'react-native';
 
 type NativeConfirmOptions = {
   title: string;
@@ -18,7 +17,9 @@ type NativeConfirmOptions = {
 export async function tryShowNativeConfirm(opts: NativeConfirmOptions): Promise<boolean> {
   try {
     if (Platform.OS === 'android') {
-      await waitForIdle();
+      await new Promise<void>((resolve) =>
+        InteractionManager.runAfterInteractions(() => resolve())
+      );
 
       // The Android warning "not attached to an Activity" typically happens when the app is not active.
       if (AppState.currentState !== 'active') return false;

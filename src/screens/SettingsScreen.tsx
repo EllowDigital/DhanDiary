@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
+  Alert,
   TouchableOpacity,
   ScrollView,
   Animated,
@@ -15,7 +16,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import { useAuth as useClerkAuth } from '@clerk/expo';
+import { useAuth as useClerkAuth } from '@clerk/clerk-expo';
 
 // Optional Haptics: prefer runtime require so builds without expo-haptics still work.
 let Haptics: any = {
@@ -33,16 +34,23 @@ try {
 
 // Logic
 import { performHardSignOut } from '../services/signOutFlow';
-import { syncBothWays, getLastSuccessfulSyncAt } from '../services/syncManager';
+import { isNetOnline } from '../utils/netState';
+import {
+  syncBothWays,
+  getLastSuccessfulSyncAt,
+  scheduleSync,
+  cancelSyncWork,
+  setSyncSuspended,
+} from '../services/syncManager';
 import NetInfo from '@react-native-community/netinfo';
 import { useNavigation } from '@react-navigation/native';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../context/ToastContext';
 import { colors, spacing } from '../utils/design';
 import ScreenHeader from '../components/ScreenHeader';
-import FinancePreferencesPanel from '../components/FinancePreferencesPanel';
 import { getNeonHealth } from '../api/neonClient';
 import appConfig from '../../app.json';
+import { wipeLocalData, initDB } from '../db/sqlite';
 import { tryShowNativeConfirm } from '../utils/nativeConfirm';
 
 // Safe Package Import for Version
@@ -223,6 +231,18 @@ const SettingsScreen = () => {
 
   const handleLogout = async () => {
     if (isSigningOut) return;
+
+    // Sign-out must be done online so we can sync pending changes first.
+    try {
+      const net = await NetInfo.fetch();
+      if (!isNetOnline(net)) {
+        showToast('Please go online to sign out and sync your data to cloud.', 'info', 5000);
+        return;
+      }
+    } catch (e) {
+      // If NetInfo fails, allow the user to proceed.
+    }
+
     const doSignOut = async () => {
       if (isSigningOut) return;
       setIsSigningOut(true);
@@ -268,7 +288,7 @@ const SettingsScreen = () => {
 
     const usedNative = await tryShowNativeConfirm({
       title: 'Sign Out',
-      message: 'Your transactions stay on this device and will be available when you sign back in.',
+      message: 'Are you sure you want to log out?',
       confirmText: 'Sign Out',
       destructive: true,
       onConfirm: doSignOut,
@@ -279,13 +299,74 @@ const SettingsScreen = () => {
     }
   };
 
+  const handleResetApp = () => {
+    if (Platform.OS !== 'web') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    }
+    Alert.alert(
+      'Reset Local Data?',
+      'This clears local SQLite data only. You will stay signed in.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset Data',
+          style: 'destructive',
+          onPress: async () => {
+            if (isSigningOut) return;
+            setIsSigningOut(true);
+            setSyncSuspended(true);
+            try {
+              try {
+                cancelSyncWork();
+              } catch (e) {}
+
+              await wipeLocalData();
+              await initDB();
+
+              try {
+                query.clear();
+              } catch (e) {}
+              try {
+                const { notifyEntriesChanged } = require('../utils/dbEvents');
+                notifyEntriesChanged();
+              } catch (e) {}
+
+              // Resume sync safely and kick it off if we're online.
+              setSyncSuspended(false);
+              try {
+                const net = await NetInfo.fetch();
+                if (isNetOnline(net)) {
+                  // Force a pull/push to restore from cloud quickly after wipe.
+                  scheduleSync({ force: true, source: 'auto' }).catch(() => {
+                    // best-effort
+                  });
+                  showToast('Local data cleared. Syncing from cloud…');
+                } else {
+                  showToast('Local data cleared. Offline — will sync when online.');
+                }
+              } catch (e) {
+                showToast('Local data cleared. Sync will run when online.');
+              }
+            } catch (e) {
+              console.warn('[Settings] reset local data failed', e);
+              showToast('Failed to reset local data. Please try again.', 'error');
+            } finally {
+              setSyncSuspended(false);
+              setIsSigningOut(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleContactSupport = () => {
     Linking.openURL('mailto:ellowdigitalindia@gmail.com?subject=App Support');
   };
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F8FAFC'} />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right'] as any}>
         <View style={{ width: contentWidth, alignSelf: 'center' }}>
           <ScreenHeader
@@ -304,8 +385,6 @@ const SettingsScreen = () => {
           scrollEventThrottle={16}
         >
           <View style={{ width: contentWidth, alignSelf: 'center' }}>
-            <FinancePreferencesPanel />
-
             {/* 1. DATA & SYNC CARD */}
             <Animated.View style={getAnimStyle(1)}>
               <Text style={styles.sectionLabel}>CLOUD & DATA</Text>
@@ -317,11 +396,9 @@ const SettingsScreen = () => {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardTitle}>Sync Status</Text>
                     <Text style={styles.cardSub}>
-                      {!getNeonHealth().isConfigured
-                        ? 'Local only — cloud backup is not configured.'
-                        : isOnline
-                          ? 'Cloud sync available.'
-                          : 'Offline — changes are saved locally.'}
+                      {isOnline
+                        ? 'Data is backed up automatically.'
+                        : 'Offline — changes are saved locally.'}
                     </Text>
                   </View>
                 </View>
@@ -335,23 +412,15 @@ const SettingsScreen = () => {
                           width: 8,
                           height: 8,
                           borderRadius: 4,
-                          backgroundColor: !getNeonHealth().isConfigured
-                            ? '#64748B'
-                            : isOnline
-                              ? isSyncing
-                                ? '#F59E0B'
-                                : '#22C55E'
-                              : colors.accentRed || '#EF4444',
+                          backgroundColor: isOnline
+                            ? isSyncing
+                              ? '#F59E0B'
+                              : '#22C55E'
+                            : colors.accentRed || '#EF4444',
                         }}
                       />
                       <Text style={styles.statValue}>
-                        {!getNeonHealth().isConfigured
-                          ? 'Local only'
-                          : isOnline
-                            ? isSyncing
-                              ? 'Syncing…'
-                              : 'Online'
-                            : 'Offline'}
+                        {isOnline ? (isSyncing ? 'Syncing…' : 'Online') : 'Offline'}
                       </Text>
                     </View>
                   </View>
@@ -364,7 +433,7 @@ const SettingsScreen = () => {
                 <TouchableOpacity
                   style={[styles.syncBtn, (!isOnline || isSyncing) && { opacity: 0.6 }]}
                   onPress={handleManualSync}
-                  disabled={isSyncing || !isOnline || !getNeonHealth().isConfigured}
+                  disabled={isSyncing || !isOnline}
                   activeOpacity={0.8}
                 >
                   {isSyncing ? (
@@ -404,6 +473,40 @@ const SettingsScreen = () => {
                   onPress={handleContactSupport}
                   lastItem
                 />
+              </View>
+            </Animated.View>
+
+            {/* 3. DANGER ZONE */}
+            <Animated.View style={getAnimStyle(3)}>
+              <View style={styles.dangerHeaderRow}>
+                <MaterialIcon
+                  name="error-outline"
+                  size={18}
+                  color={colors.accentRed || '#EF4444'}
+                />
+                <Text style={styles.dangerLabel}>DANGER ZONE</Text>
+              </View>
+
+              <View style={styles.dangerCard}>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <View style={{ flex: 1, paddingRight: 10 }}>
+                    <Text style={styles.dangerTitle}>Reset Local Data</Text>
+                    <Text style={styles.dangerDesc}>Clears SQLite data only.</Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.dangerBtn}
+                    onPress={handleResetApp}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.dangerBtnText}>Reset</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </Animated.View>
 

@@ -4,13 +4,20 @@
     "name": "DhanDiary",
     "slug": "dhandiary",
     "scheme": "dhandiary",
-    "version": "2.5.5",
+    "version": "2.5.2",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "jsEngine": "hermes",
+    "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "com.ellowdigital.dhandiary",
-      "buildNumber": "255",
+      "buildNumber": "252",
       "supportsTablet": true,
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Allow DhanDiary to access your photo library to update your profile picture."
@@ -18,7 +25,7 @@
     },
     "android": {
       "package": "com.ellowdigital.dhandiary",
-      "versionCode": 255,
+      "versionCode": 252,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -39,14 +46,6 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      [
-        "expo-splash-screen",
-        {
-          "image": "./assets/splash-icon.png",
-          "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
-        }
-      ],
       "expo-sqlite",
       "expo-updates",
       "expo-web-browser",
@@ -62,7 +61,12 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 24
+            "minSdkVersion": 24,
+            "enableHermes": true,
+            "abiFilters": ["arm64-v8a"],
+            "ndk": {
+              "debugSymbolLevel": "NONE"
+            }
           }
         }
       ]

@@ -1,6 +1,5 @@
-import { runWhenIdle } from '../utils/background';
 import NetInfo from '@react-native-community/netinfo';
-import { Platform } from 'react-native';
+import { InteractionManager, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import AsyncStorage from '../utils/AsyncStorageWrapper';
 import { getPendingProfileUpdates, markPendingProfileProcessed } from '../db/localDb';
@@ -262,7 +261,7 @@ export const scheduleSync = (options?: { force?: boolean; source?: 'manual' | 'a
       _scheduledSyncTimer = null;
       const runOpts = _scheduledSyncOptions;
       _scheduledSyncOptions = null;
-      runWhenIdle(() => {
+      InteractionManager.runAfterInteractions(() => {
         syncBothWays(runOpts || undefined)
           .then((res) => {
             try {
@@ -512,6 +511,7 @@ export const syncBothWays = async (options?: { force?: boolean; source?: 'manual
     try {
       const h = getNeonHealth();
       if (!h.isConfigured) {
+        if (__DEV__) console.warn('[sync] cloud sync not configured (missing NEON_URL)');
         return { ok: false, reason: 'not_configured' } satisfies SyncResult;
       }
     } catch (e) {}
@@ -767,7 +767,7 @@ export const syncBothWays = async (options?: { force?: boolean; source?: 'manual
       try {
         const { notifyEntriesChanged } = require('../utils/dbEvents');
         // UI-first: defer refresh work until after current interactions.
-        runWhenIdle(() => {
+        InteractionManager.runAfterInteractions(() => {
           try {
             notifyEntriesChanged();
           } catch (e) {}
@@ -896,7 +896,7 @@ export const startAutoSyncListener = () => {
       const now = Date.now();
       const MIN_ONLINE_SYNC_MS = 1000; // Run almost immediately on reconnect
       if (!_lastSuccessfulSyncAt || now - _lastSuccessfulSyncAt > MIN_ONLINE_SYNC_MS) {
-        runWhenIdle(() => {
+        InteractionManager.runAfterInteractions(() => {
           if (_syncSuspended) return;
           if (_syncPaused) return;
           syncBothWays().catch(() => {

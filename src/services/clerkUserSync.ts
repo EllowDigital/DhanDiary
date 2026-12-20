@@ -1,5 +1,5 @@
 import { uuidv4 } from '../utils/uuid';
-import { getNeonHealth, query } from '../api/neonClient';
+import { query } from '../api/neonClient';
 import { getSession, saveSession } from '../db/session';
 
 /*
@@ -36,10 +36,6 @@ export const syncClerkUserToNeon = async (clerkUser: {
   // Normalize email to avoid case/dot mismatches from providers
   const email = String(rawEmail).trim().toLowerCase();
   const name = (clerkUser.fullName || 'User')?.toString().trim() || 'User';
-
-  if (getNeonHealth?.()?.isConfigured === false) {
-    return createOfflineFallback(clerkUser.id, email, name);
-  }
 
   // Retry transient failures a few times to avoid creating offline fallbacks unnecessarily
   let attempt = 0;

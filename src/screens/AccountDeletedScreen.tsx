@@ -95,7 +95,7 @@ const AccountDeletedScreen = () => {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor="#fff" />
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}

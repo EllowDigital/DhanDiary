@@ -1,7 +1,10 @@
 export type AuthField = 'email' | 'password' | 'code' | 'form';
 
 export type AuthUiAction =
-  { type: 'none' } | { type: 'go_register' } | { type: 'go_login' } | { type: 'go_verify_email' };
+  | { type: 'none' }
+  | { type: 'go_register' }
+  | { type: 'go_login' }
+  | { type: 'go_verify_email' };
 
 export type AuthUiFeedback = {
   field?: AuthField;

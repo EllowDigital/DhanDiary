@@ -214,7 +214,7 @@ const AnnouncementScreen = () => {
   if (!readyToShow || !announcement) {
     return (
       <View style={styles.loadingContainer}>
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle="light-content" backgroundColor="transparent" translucent />
         <ActivityIndicator size="large" color={colors.primary || '#2563EB'} />
         <Text style={styles.loadingText}>Checking for updates...</Text>
       </View>
@@ -227,7 +227,7 @@ const AnnouncementScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor="rgba(0,0,0,0.3)" translucent />
 
       {/* Backdrop */}
       <View style={styles.backdrop} />
@@ -313,7 +313,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   backdrop: {
-    ...StyleSheet.absoluteFill,
+    ...StyleSheet.absoluteFillObject,
   },
   card: {
     backgroundColor: '#FFFFFF',

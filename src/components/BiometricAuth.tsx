@@ -190,7 +190,12 @@ export const BiometricAuth = (props: {
           buttonStyle={styles.button}
           titleStyle={styles.buttonText}
           containerStyle={styles.buttonContainer}
-          icon={<MaterialCommunityIcons name="lock-open-outline" size={20} color="white" />}
+          icon={{
+            name: 'lock-open-outline',
+            type: 'material-community',
+            size: 20,
+            color: 'white',
+          }}
         />
       </View>
     </View>
@@ -199,7 +204,7 @@ export const BiometricAuth = (props: {
 
 const styles = StyleSheet.create({
   container: {
-    ...StyleSheet.absoluteFill,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: colors.background,
     zIndex: 99999,
     elevation: 99, // Required for Android to sit on top of headers

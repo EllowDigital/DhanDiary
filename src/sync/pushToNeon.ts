@@ -1,7 +1,6 @@
 import { getUnsyncedTransactions } from '../db/transactions';
 import { executeSqlAsync } from '../db/sqlite';
 import { query as neonQuery, getNeonHealth } from '../api/neonClient';
-import { getSession } from '../db/session';
 import { throwIfSyncCancelled } from './syncCancel';
 
 const CHUNK_SIZE = 50;
@@ -20,9 +19,7 @@ const CHUNK_SIZE = 50;
 export async function pushToNeon(): Promise<{ pushed: string[]; deleted: string[] }> {
   if (__DEV__) console.log('[sync] pushToNeon: starting');
 
-  const owner = (await getSession())?.id;
-  if (!owner || !getNeonHealth().isConfigured) return { pushed: [], deleted: [] };
-  const rows = await getUnsyncedTransactions(owner);
+  const rows = await getUnsyncedTransactions();
   if (!rows || rows.length === 0) {
     if (__DEV__) console.log('[sync] pushToNeon: no unsynced rows');
     return { pushed: [], deleted: [] };

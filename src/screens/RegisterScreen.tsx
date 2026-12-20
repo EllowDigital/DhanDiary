@@ -1,4 +1,3 @@
-import { waitForIdle } from '../utils/background';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -16,14 +15,14 @@ import {
   useWindowDimensions,
   Animated,
   Easing,
+  InteractionManager,
   Keyboard,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import NetInfo from '@react-native-community/netinfo';
 import { Ionicons } from '@expo/vector-icons';
-import { useOAuth } from '@clerk/expo';
-import { useSignUp } from '@clerk/expo/legacy';
+import { useOAuth, useSignUp } from '@clerk/clerk-expo';
 import { useNavigation } from '@react-navigation/native';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
@@ -321,7 +320,9 @@ const RegisterScreen = () => {
       }
 
       if (Platform.OS === 'android') {
-        await waitForIdle();
+        await new Promise<void>((resolve) =>
+          InteractionManager.runAfterInteractions(() => resolve())
+        );
       }
 
       const startFlow = strategy === 'google' ? startGoogleFlow : startGithubFlow;
@@ -451,7 +452,7 @@ const RegisterScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
       <LinearGradient
         colors={['#E0F2FE', '#F0F9FF', '#FFFFFF']}
