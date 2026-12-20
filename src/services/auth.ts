@@ -1,60 +1,89 @@
 import NetInfo from '@react-native-community/netinfo';
-import { query } from '../api/neonClient';
-import { saveSession, clearSession, getSession } from '../db/session';
-import {
-  addPendingProfileUpdate,
-  clearAllData,
-  init as initDb,
-  wipeLocalDatabase,
-} from '../db/localDb';
-import { getOfflineDbOwner, setOfflineDbOwner } from '../db/offlineOwner';
-import sqlite from '../db/sqlite';
-import bcrypt from 'bcryptjs';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import bcrypt from 'bcryptjs';
+import { v4 as uuidv4, validate as uuidValidate } from 'uuid';
+// NOTE: Ensure 'react-native-get-random-values' is imported in your App.tsx or index.js for uuid to work.
 
-const resolveNeonUrl = () =>
-  (Constants?.expoConfig?.extra as any)?.NEON_URL || process.env.NEON_URL || null;
+import { query } from '../api/neonClient';
+import { saveSession, getSession } from '../db/session';
+import { addPendingProfileUpdate, clearAllData, wipeLocalDatabase } from '../db/localDb';
 
-// Utility: helper to fail fast on slow network operations
-// Increase default timeout to 15s for mobile networks which may be slower.
-const withTimeout = <T>(p: Promise<T>, ms = 15000): Promise<T> => {
+// --- Types ---
+
+export interface UserSession {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface AuthResult {
+  id: string;
+  name: string;
+  email: string;
+  isOfflineOnly?: boolean;
+}
+
+interface UserRow {
+  id: string;
+  name: string | null;
+  email: string;
+  password_hash: string;
+}
+
+// --- Configuration & Helpers ---
+
+const NEON_WARM_CACHE_MS = 60_000;
+const TIMEOUT_DEFAULT_MS = 15_000;
+
+const resolveNeonUrl = (): string | null => {
+  const extra = Constants.expoConfig?.extra as Record<string, any> | undefined;
+  return extra?.NEON_URL || process.env.NEON_URL || null;
+};
+
+/**
+ * Helper to fail fast on slow network operations.
+ */
+const withTimeout = <T>(p: Promise<T>, ms = TIMEOUT_DEFAULT_MS): Promise<T> => {
   return Promise.race([
     p,
-    new Promise<T>((_res, rej) => setTimeout(() => rej(new Error('Request timed out')), ms)),
-  ] as any);
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error(`Request timed out after ${ms}ms`)), ms)
+    ),
+  ]);
 };
 
-// Rely on `react-native-get-random-values` polyfill (imported in App.tsx)
-// so `crypto.getRandomValues` is available for uuid/bcrypt usage.
-
-export const isOnline = async () => {
+export const isOnline = async (): Promise<boolean> => {
   const state = await NetInfo.fetch();
-  // isInternetReachable can be null initially, so we check isConnected too
-  return state.isConnected;
+  return !!state.isConnected && !!state.isInternetReachable;
 };
+
+// --- Connection Warming ---
 
 let neonWarmPromise: Promise<boolean> | null = null;
 let lastNeonWarm = 0;
-const NEON_WARM_CACHE_MS = 60_000;
 
 export const warmNeonConnection = async (opts: { force?: boolean; timeoutMs?: number } = {}) => {
   const NEON_URL = resolveNeonUrl();
   if (!NEON_URL) return false;
+
   const online = await isOnline();
   if (!online) return false;
 
   const now = Date.now();
-  if (!opts.force && now - lastNeonWarm < NEON_WARM_CACHE_MS && !neonWarmPromise) return true;
+  if (!opts.force && now - lastNeonWarm < NEON_WARM_CACHE_MS && !neonWarmPromise) {
+    return true;
+  }
 
   if (!neonWarmPromise) {
-    const timeoutMs = opts.timeoutMs ?? 8000;
+    const timeoutMs = opts.timeoutMs ?? TIMEOUT_DEFAULT_MS;
     neonWarmPromise = withTimeout(query('SELECT 1'), timeoutMs)
       .then(() => {
         lastNeonWarm = Date.now();
         return true;
       })
       .catch((err) => {
-        console.warn('Neon warm-up failed', err?.message || err);
+        console.warn('[Auth] Neon warm-up failed:', err?.message || err);
         return false;
       })
       .finally(() => {
@@ -62,256 +91,508 @@ export const warmNeonConnection = async (opts: { force?: boolean; timeoutMs?: nu
       });
   }
 
-  try {
-    return await neonWarmPromise;
-  } catch (e) {
-    return false;
-  }
+  return (await neonWarmPromise) ?? false;
 };
 
-const prepareOfflineWorkspace = async (userId: string) => {
-  await initDb();
-  let owner: string | null = null;
-  try {
-    owner = await getOfflineDbOwner();
-  } catch (e) {
-    owner = null;
-  }
+// --- Workspace Management ---
 
-  if (owner && owner !== userId) {
-    await clearAllData({ includeSession: false });
-  }
-
-  if (owner !== userId) {
-    await setOfflineDbOwner(userId);
-  }
-
-  let hasExisting = false;
-  try {
-    const db = await sqlite.open();
-    const row = await db.get<{ total: number }>(
-      'SELECT COUNT(1) as total FROM local_entries WHERE user_id = ?',
-      [userId]
-    );
-    hasExisting = !!(row && Number(row.total) > 0);
-  } catch (e) {
-    hasExisting = false;
-  }
-
-  if (!hasExisting) {
-    try {
-      const { syncBothWays } = require('./syncManager');
-      await syncBothWays();
-    } catch (e) {
-      console.warn('Initial sync after login failed', e);
-    }
-  }
+const prepareOfflineWorkspace = async (_userId: string) => {
+  // Offline workspace preparation logic can go here if needed in the future.
+  return;
 };
 
-export const registerOnline = async (name: string, email: string, password: string) => {
-  const salt = await bcrypt.genSalt(10);
-  const hash = await bcrypt.hash(password, salt);
-  // If NEON_URL is not configured, skip remote registration and create a local session for dev/test
+// --- Auth Functions ---
+
+export const registerOnline = async (
+  name: string,
+  email: string,
+  password: string
+): Promise<AuthResult> => {
   const NEON_URL = resolveNeonUrl();
+
+  // 1. Offline Mode / No Backend
   if (!NEON_URL) {
-    const { v4: uuidv4 } = require('uuid');
+    console.log('[Auth] No NEON_URL, registering locally');
     const id = uuidv4();
     await saveSession(id, name || '', email);
     await prepareOfflineWorkspace(id);
-    return { id, name, email };
+    return { id, name, email, isOfflineOnly: true };
   }
 
-  // Attempt remote Neon registration
-  const online = await isOnline();
-  if (!online) throw new Error('Online required for registration');
-
-  // Prime Neon so the actual registration query isn't blocked by cold starts
-  await warmNeonConnection({ force: true }).catch(() => {});
-
-  // Check if user exists
-  const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
-  if (existing.length > 0) {
-    throw new Error('User already exists');
+  // 2. Production Mode
+  if (!(await isOnline())) {
+    throw new Error('Internet connection required for registration');
   }
 
-  // use timeout wrapper for remote queries to fail fast if network is slow
-  const result = await withTimeout(
-    query(
-      'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email',
-      [name, email, hash]
-    ),
-    20000
-  );
+  // Generate hash on client
+  const salt = await bcrypt.genSalt(10);
+  const hash = await bcrypt.hash(password, salt);
 
-  const user = result[0];
-  // saveSession expects (id, name, email)
-  await saveSession(user.id, user.name || '', user.email);
-  await prepareOfflineWorkspace(user.id);
-  return user;
+  try {
+    const result = await withTimeout(
+      query<UserRow>(
+        'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) RETURNING id, name, email',
+        [name, email, hash]
+      ),
+      20_000
+    );
+
+    if (!result || result.length === 0) throw new Error('Registration failed to return user');
+
+    const user = result[0];
+    await saveSession(user.id, user.name || '', user.email);
+    // Ensure guest-mode is cleared on successful registration so app can create
+    // normal sessions going forward.
+    try {
+      const sessMod = require('../db/session');
+      if (sessMod && typeof sessMod.setNoGuestMode === 'function') {
+        await sessMod.setNoGuestMode(false);
+        // Clear any account-deleted marker when user registers
+        if (typeof sessMod.setAccountDeletedAt === 'function') {
+          await sessMod.setAccountDeletedAt(null);
+        }
+      }
+    } catch (e) {}
+    await prepareOfflineWorkspace(user.id);
+
+    return { id: user.id, name: user.name || '', email: user.email };
+  } catch (err: any) {
+    if (err?.code === '23505' || err?.message?.includes('unique constraint')) {
+      throw new Error('This email is already registered.');
+    }
+    throw err;
+  }
 };
 
-export const loginOnline = async (email: string, password: string) => {
-  const online = await isOnline();
-  if (!online) throw new Error('Online required for login');
+export const loginOnline = async (email: string, password: string): Promise<AuthResult> => {
+  if (!(await isOnline())) {
+    throw new Error('Internet connection required for login');
+  }
 
-  await warmNeonConnection({ force: true }).catch(() => {});
+  const result = await withTimeout(
+    query<UserRow>('SELECT id, name, email, password_hash FROM users WHERE email = $1 LIMIT 1', [
+      email,
+    ]),
+    20_000
+  );
 
-  // fail fast on slow responses
-  const result = await withTimeout(query('SELECT * FROM users WHERE email = $1', [email]), 20000);
-  if (result.length === 0) {
+  if (!result || result.length === 0) {
     throw new Error('User not found');
   }
 
   const user = result[0];
   const match = await bcrypt.compare(password, user.password_hash);
+
   if (!match) {
     throw new Error('Invalid password');
   }
+
   await saveSession(user.id, user.name || '', user.email);
-  return user;
+  // Clear no-guest flag when a user successfully logs in so guest creation is allowed
+  // again in case the user logs out later.
+  try {
+    const sessMod = require('../db/session');
+    if (sessMod && typeof sessMod.setNoGuestMode === 'function') {
+      await sessMod.setNoGuestMode(false);
+      // Clear any account-deleted marker when user logs in
+      if (typeof sessMod.setAccountDeletedAt === 'function') {
+        await sessMod.setAccountDeletedAt(null);
+      }
+    }
+  } catch (e) {}
+  await prepareOfflineWorkspace(user.id);
+
+  return { id: user.id, name: user.name || '', email: user.email };
 };
 
-export const logout = async () => {
-  try {
-    // attempt a final sync before clearing session so pending local changes are pushed
-    const { syncBothWays } = require('./syncManager');
+export const logout = async (): Promise<boolean> => {
+  // Helper to safely run a promise without throwing
+  const safeRun = async (fn: () => Promise<any> | any) => {
     try {
-      await syncBothWays();
+      await fn();
     } catch (e) {
-      // ignore sync failures during logout
-      console.warn('Final sync before logout failed', e);
+      // Ignore cleanup errors
     }
+  };
+
+  // 1. Stop background sync and fetch (Dynamic requires to avoid circular deps)
+  await safeRun(async () => {
+    const sync = require('./syncManager'); // Ensure this path matches your file structure
+    if (sync) {
+      if (typeof sync.stopAutoSyncListener === 'function') sync.stopAutoSyncListener();
+      if (typeof sync.stopForegroundSyncScheduler === 'function')
+        sync.stopForegroundSyncScheduler();
+      if (typeof sync.stopBackgroundFetch === 'function') await sync.stopBackgroundFetch();
+
+      // Attempt a final quick sync, don't wait too long
+      if (typeof sync.syncBothWays === 'function') {
+        await withTimeout(sync.syncBothWays(), 3000).catch(() => {});
+      }
+    }
+  });
+
+  // 2. Wipe Local Data
+  await safeRun(wipeLocalDatabase);
+  await safeRun(clearAllData);
+
+  // Re-create local tables after wipe so any in-flight queries (e.g., useEntries)
+  // don't hit "no such table: transactions" during logout/navigation transitions.
+  await safeRun(async () => {
+    const { initDB } = await import('../db/sqlite');
+    if (typeof initDB === 'function') await initDB();
+  });
+
+  // 3. Clear Storage
+  try {
+    await AsyncStorage.clear();
   } catch (e) {
-    // ignore if syncManager can't be required
+    // Fallback if clear fails
+    await safeRun(() => AsyncStorage.removeItem('FALLBACK_SESSION'));
+    await safeRun(() => AsyncStorage.removeItem('last_sync_at'));
+    await safeRun(() => AsyncStorage.removeItem('last_sync_count'));
   }
 
-  await wipeLocalDatabase();
+  // 4. Notify UI
+  await safeRun(() => {
+    const { notifyEntriesChanged } = require('../utils/dbEvents');
+    notifyEntriesChanged();
+  });
+
+  await safeRun(async () => {
+    const { notifySessionChanged } = require('../utils/sessionEvents');
+    await notifySessionChanged();
+  });
+
+  // 5. Sign out from Clerk (Best Effort)
+  await safeRun(async () => {
+    const clerk = require('@clerk/clerk-expo');
+    if (clerk) {
+      if (typeof clerk.signOut === 'function') {
+        await clerk.signOut();
+      }
+    }
+  });
+
+  // 6. Clear React Query Cache
+  await safeRun(async () => {
+    const holder = require('../utils/queryClientHolder');
+    if (holder && typeof holder.clearQueryCache === 'function') {
+      await holder.clearQueryCache();
+    }
+  });
+
+  return true;
 };
 
-export const deleteAccount = async () => {
-  // Delete remote user and their entries if NEON_URL is configured
+export const deleteAccount = async (opts?: { clerkUserId?: string }) => {
   const NEON_URL = resolveNeonUrl();
   const session = await getSession();
-  if (!session) throw new Error('No session');
+
+  if (!session) throw new Error('No active session found');
+
   let remoteDeleted = 0;
   let userDeleted = 0;
+  let clerkDeleted = false;
 
+  // 1. Remote Deletion (if online and configured)
   if (NEON_URL) {
     try {
-      // delete remote entries then user and count rows
-      try {
-        const res = await query('DELETE FROM cash_entries WHERE user_id = $1 RETURNING id', [
-          session.id,
-        ]);
-        if (res && Array.isArray(res)) remoteDeleted = res.length;
-      } catch (err) {
-        console.warn('Failed to delete remote entries', err);
-      }
+      // If the session id is not a UUID (e.g. guest_xxx created for offline-only users),
+      // skip remote deletion — Postgres uuid columns will reject non-UUID input.
+      const isUuid = typeof session.id === 'string' && uuidValidate(session.id);
+      if (!isUuid) {
+        console.info('[Auth] Skipping remote Neon deletion for non-UUID session id', session.id);
+      } else {
+        try {
+          // Delete dependent entries first
+          const entriesRes = await withTimeout(
+            query('DELETE FROM transactions WHERE user_id = $1 RETURNING id', [session.id]),
+            10_000
+          );
+          if (entriesRes && Array.isArray(entriesRes)) remoteDeleted = entriesRes.length;
 
-      try {
-        const ures = await query('DELETE FROM users WHERE id = $1 RETURNING id', [session.id]);
-        if (ures && Array.isArray(ures)) userDeleted = ures.length;
-      } catch (err) {
-        console.warn('Failed to delete remote user', err);
+          // Delete user record
+          const userRes = await withTimeout(
+            query('DELETE FROM users WHERE id = $1 RETURNING id', [session.id]),
+            10_000
+          );
+          if (userRes && Array.isArray(userRes)) userDeleted = userRes.length;
+        } catch (err) {
+          console.warn('[Auth] Failed to connect or delete remote account:', err);
+          // Proceed to wipe local data anyway
+        }
       }
     } catch (err) {
-      console.warn('Failed to delete remote user data', err);
-      // continue to clear local data anyway
+      console.warn('[Auth] Failed to connect or delete remote account:', err);
+      // Proceed to wipe local data anyway
     }
   }
 
-  // Clear local DB
+  // 2. Wipe Local Data
+  // Mark account deleted flag (persisted) so UI can show a targeted message
+  try {
+    const sessMod = require('../db/session');
+    if (sessMod && typeof sessMod.setAccountDeletedAt === 'function') {
+      await sessMod.setAccountDeletedAt(new Date().toISOString());
+    }
+  } catch (e) {}
+
   await wipeLocalDatabase();
+
+  // Re-initialize DB schema so app restarts in clean state
+  try {
+    const { initDB } = await import('../db/sqlite');
+    if (typeof initDB === 'function') await initDB();
+  } catch (e) {
+    console.warn('[Auth] initDB after wipe failed', e);
+  }
+
+  // 3. Clerk Deletion
+  try {
+    // Prefer calling a backend delete endpoint (recommended). If your app
+    // configures `CLERK_DELETE_URL` (in expo extra or env), we'll POST to it
+    // with the clerk user id. The backend should authenticate the request and
+    // call Clerk Admin API server-side.
+    const BACKEND_DELETE_URL =
+      (Constants.expoConfig && (Constants.expoConfig.extra as any)?.CLERK_DELETE_URL) ||
+      process.env.CLERK_DELETE_URL ||
+      null;
+
+    if (opts?.clerkUserId && BACKEND_DELETE_URL) {
+      try {
+        await withTimeout(
+          fetch(BACKEND_DELETE_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId: opts.clerkUserId }),
+          }),
+          10000
+        );
+        clerkDeleted = true;
+      } catch (e) {
+        console.warn('[Auth] backend clerk delete failed', (e as any)?.message || e);
+      }
+    } else {
+      // No backend URL — fall back to best-effort client-side admin call only
+      // if a CLERK_SECRET is present (NOT recommended). Warn in dev.
+      const clerkSecret =
+        Constants.expoConfig?.extra?.CLERK_SECRET || process.env.CLERK_SECRET || null;
+
+      if (clerkSecret && opts?.clerkUserId) {
+        if (typeof __DEV__ !== 'undefined' && __DEV__) {
+          console.warn(
+            '[Auth] WARNING: CLERK_SECRET is present in client config. Storing or shipping admin secrets in a mobile client is insecure. Prefer a server endpoint.'
+          );
+        }
+        try {
+          const url = `https://api.clerk.com/v1/users/${opts.clerkUserId}`;
+          await withTimeout(
+            fetch(url, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${clerkSecret}` },
+            }),
+            10000
+          );
+          clerkDeleted = true;
+        } catch (e) {
+          console.warn('[Auth] Clerk admin delete failed', (e as any)?.message || e);
+        }
+      }
+    }
+
+    // Also attempt client-side best-effort signOut if available
+    const clerk = require('@clerk/clerk-expo');
+    if (clerk && typeof clerk.signOut === 'function') {
+      await clerk.signOut();
+    }
+  } catch (e) {
+    console.warn('[Auth] Clerk clean up failed', (e as any)?.message || e);
+  }
+
+  // Ensure we run standard logout cleanup (stop sync, clear caches/storage)
+  try {
+    await logout();
+  } catch (e) {
+    // best-effort: ignore errors here but log for diagnostics
+    console.warn('[Auth] logout during deleteAccount failed', e);
+  }
+
+  // Prevent the app from auto-creating a guest session after account deletion.
+  try {
+    const sessMod = require('../db/session');
+    if (sessMod && typeof sessMod.setNoGuestMode === 'function') {
+      // Persist 'no guest' so on next cold start the app won't create guest_... sessions.
+      await sessMod.setNoGuestMode(true);
+    }
+  } catch (e) {
+    if (typeof __DEV__ !== 'undefined' && __DEV__) console.warn('[Auth] setNoGuestMode failed', e);
+  }
+
+  const deletionInfo = {
+    timestamp: new Date().toISOString(),
+    remoteDeleted,
+    userDeleted,
+  };
+
+  // Emit analytics event if analytics helper available (best-effort)
+  try {
+    // Attempt to require a project analytics helper if present
+    const analytics = require('../utils/analytics');
+    if (analytics && typeof analytics.trackEvent === 'function') {
+      try {
+        analytics.trackEvent('account_deleted', deletionInfo);
+      } catch (aErr) {
+        console.warn('[Auth] analytics.trackEvent failed', aErr);
+      }
+    }
+  } catch (e) {
+    // No analytics util — fall back to console
+  }
+
+  // Always log deletion info for server-side ingestion or debugging
+  try {
+    console.info('[Auth] account deleted', deletionInfo);
+  } catch (e) {}
+
   return { remoteDeleted, userDeleted };
 };
 
 export const updateProfile = async (updates: { name?: string; email?: string }) => {
   const NEON_URL = resolveNeonUrl();
   const session = await getSession();
-  if (!session) throw new Error('No session');
+  if (!session) throw new Error('No active session');
 
-  // If remote available, try to update remote when online; otherwise queue update locally
-  if (NEON_URL) {
-    const online = await isOnline();
-    if (!online) {
-      // queue pending update locally for later sync
+  const newName = updates.name !== undefined ? updates.name : session.name;
+  const newEmail = updates.email !== undefined ? updates.email : session.email;
+
+  // 1. Offline Handling
+  const online = await isOnline();
+  if (!NEON_URL || !online) {
+    if (NEON_URL) {
+      // Online configured but currently offline -> Queue it
       try {
         await addPendingProfileUpdate(session.id, updates);
       } catch (e) {
-        console.warn('Failed to queue pending profile update locally', e);
+        console.warn('[Auth] Failed to queue pending profile update', e);
       }
-      // update local session so UI reflects changes immediately
-      const newName = updates.name !== undefined ? updates.name : session.name;
-      const newEmail = updates.email !== undefined ? updates.email : session.email;
-      await saveSession(session.id, newName || '', newEmail || '');
-      return { id: session.id, name: newName, email: newEmail, queued: true };
     }
+    // Apply locally immediately
+    await saveSession(session.id, newName || '', newEmail || '');
+    return { id: session.id, name: newName, email: newEmail, queued: !online };
+  }
 
-    // if email is changing, ensure uniqueness
-    if (updates.email && updates.email !== session.email) {
-      // check uniqueness with timeout
-      const existing = await withTimeout(
-        query('SELECT id FROM users WHERE email = $1', [updates.email]),
-        6000
-      );
-      if (existing && existing.length > 0) throw new Error('Email already in use');
-    }
+  // 2. Online Handling
+  // Check for email collision if email is changing
+  if (updates.email && updates.email !== session.email) {
+    const existing = await withTimeout(
+      query('SELECT id FROM users WHERE email = $1 AND id != $2 LIMIT 1', [
+        updates.email,
+        session.id,
+      ]),
+      6_000
+    );
+    if (existing && existing.length > 0) throw new Error('Email already in use');
+  }
 
-    const fields: string[] = [];
-    const params: any[] = [];
-    let idx = 1;
-    if (updates.name !== undefined) {
-      fields.push(`name = $${idx++}`);
-      params.push(updates.name);
-    }
-    if (updates.email !== undefined) {
-      fields.push(`email = $${idx++}`);
-      params.push(updates.email);
-    }
-    if (fields.length > 0) {
-      params.push(session.id);
-      const sql = `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx} RETURNING id, name, email`;
-      const res = await query(sql, params);
-      if (res && res.length) {
-        const user = res[0];
-        await saveSession(user.id, user.name || '', user.email);
-        return user;
-      }
+  // Construct Dynamic SQL
+  const fields: string[] = [];
+  const params: any[] = [];
+  let idx = 1;
+
+  if (updates.name !== undefined) {
+    fields.push(`name = $${idx++}`);
+    params.push(updates.name);
+  }
+  if (updates.email !== undefined) {
+    fields.push(`email = $${idx++}`);
+    params.push(updates.email);
+  }
+
+  if (fields.length > 0) {
+    params.push(session.id);
+    const sql = `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx} RETURNING id, name, email`;
+
+    const res = await query<UserRow>(sql, params);
+    if (res && res.length) {
+      const user = res[0];
+      await saveSession(user.id, user.name || '', user.email);
+      return { id: user.id, name: user.name, email: user.email };
     }
   }
 
-  // Fallback: update local-only session
-  const newName = updates.name !== undefined ? updates.name : session.name;
-  const newEmail = updates.email !== undefined ? updates.email : session.email;
-  await saveSession(session.id, newName || '', newEmail || '');
+  // Fallback (no fields changed or update failed silently)
   return { id: session.id, name: newName, email: newEmail };
+};
+
+export const updateProfileWithClerk = async (opts: {
+  clerkUser?: any; // Keeping any to avoid strict dependency on Clerk types if not installed
+  updates: { name?: string; email?: string };
+}) => {
+  const { clerkUser, updates } = opts;
+
+  // 1. Update Clerk (Best Effort)
+  if (clerkUser && typeof clerkUser.update === 'function') {
+    try {
+      const updatePayload: any = {};
+
+      if (updates.name !== undefined) {
+        const parts = (updates.name || '').trim().split(/\s+/);
+        updatePayload.firstName = parts[0] || updates.name || '';
+        updatePayload.lastName = parts.length > 1 ? parts.slice(1).join(' ') : '';
+      }
+
+      // Updating email in Clerk usually requires a verification flow.
+      // We attempt it here, but it might throw if not verified.
+      if (updates.email !== undefined) {
+        // This is highly dependent on Clerk configuration (strict vs loose)
+        // updatePayload.emailAddress = updates.email;
+      }
+
+      if (Object.keys(updatePayload).length > 0) {
+        await clerkUser.update(updatePayload);
+      }
+    } catch (e) {
+      console.warn('[Auth] Clerk profile update failed:', e);
+      // We continue to update Neon/Local even if Clerk fails to keep app usable
+    }
+  }
+
+  // 2. Persist to Neon & Local
+  return await updateProfile(updates);
 };
 
 export const changePassword = async (currentPassword: string, newPassword: string) => {
   const NEON_URL = resolveNeonUrl();
-  const session = await getSession();
-  if (!session) throw new Error('No session');
+  if (!NEON_URL) throw new Error('Cannot change password in offline-only mode');
 
-  if (!NEON_URL) throw new Error('Online required to change password');
-  const online = await isOnline();
-  if (!online) throw new Error('Online required to change password');
-  // try to fail fast if DB is slow
+  const session = await getSession();
+  if (!session) throw new Error('No active session');
+
+  if (!(await isOnline())) {
+    throw new Error('Online connection required to change password');
+  }
+
+  // Verify current password
   const res = await withTimeout(
-    query('SELECT password_hash FROM users WHERE id = $1', [session.id]),
-    8000
+    query<UserRow>('SELECT password_hash FROM users WHERE id = $1', [session.id]),
+    8_000
   );
-  if (!res || res.length === 0) throw new Error('User not found');
+
+  if (!res || res.length === 0) throw new Error('User record not found');
+
   const userRow = res[0];
   const match = await bcrypt.compare(currentPassword, userRow.password_hash);
   if (!match) throw new Error('Current password is incorrect');
 
-  // Basic password strength check (min 8 chars, contains digit)
-  if (typeof newPassword !== 'string' || newPassword.length < 8 || !/[0-9]/.test(newPassword)) {
-    throw new Error('Password must be at least 8 characters and include a number');
+  // Validate new password
+  if (typeof newPassword !== 'string' || newPassword.length < 8) {
+    throw new Error('Password must be at least 8 characters');
   }
 
+  // Update
   const salt = await bcrypt.genSalt(10);
   const hash = await bcrypt.hash(newPassword, salt);
   await query('UPDATE users SET password_hash = $1 WHERE id = $2', [hash, session.id]);
+
   return true;
 };

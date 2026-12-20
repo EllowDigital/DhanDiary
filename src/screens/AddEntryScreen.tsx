@@ -6,48 +6,62 @@ import {
   ScrollView,
   Platform,
   KeyboardAvoidingView,
-  Dimensions,
   Alert,
   Animated,
   Easing,
   StatusBar,
   TextInput,
   LayoutAnimation,
-  Keyboard,
-  TouchableWithoutFeedback,
+  UIManager,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Text } from '@rneui/themed';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import { useNavigation, useRoute } from '@react-navigation/native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import { useNavigation, useRoute, useFocusEffect, RouteProp } from '@react-navigation/native';
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import { v4 as uuidv4 } from 'uuid';
+import dayjs from 'dayjs';
+
+// --- CUSTOM IMPORTS ---
 import { useEntries } from '../hooks/useEntries';
 import { useAuth } from '../hooks/useAuth';
 import { useToast } from '../context/ToastContext';
 import runInBackground from '../utils/background';
 import CategoryPickerModal from '../components/CategoryPickerModal';
-import { v4 as uuidv4 } from 'uuid';
-import { colors, spacing, shadows } from '../utils/design';
+import { colors } from '../utils/design';
 import { ALLOWED_CATEGORIES, DEFAULT_CATEGORY, ensureCategory } from '../constants/categories';
 import ScreenHeader from '../components/ScreenHeader';
-import dayjs from 'dayjs';
+import { isIncome, toCanonical } from '../utils/transactionType';
+import { getTransactionByLocalId } from '../db/transactions';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+// Enable LayoutAnimation for Android
+if (Platform.OS === 'android') {
+  if (UIManager.setLayoutAnimationEnabledExperimental) {
+    UIManager.setLayoutAnimationEnabledExperimental(true);
+  }
+}
+
+// --- TYPES ---
+type RootStackParamList = {
+  AddEntry: { local_id?: string; type?: 'in' | 'out' };
+};
+
+type AddEntryRouteProp = RouteProp<RootStackParamList, 'AddEntry'>;
 
 const typeConfigs = [
   {
     value: 'out',
     label: 'Expense',
-    color: colors.accentRed,
-    bg: '#FEF2F2', // Light Red
+    color: '#EF4444', // Red
+    bg: '#FEF2F2',
     border: '#FECACA',
     icon: 'arrow-outward',
   },
   {
     value: 'in',
     label: 'Income',
-    color: colors.accentGreen,
-    bg: '#ECFDF5', // Light Green
+    color: '#10B981', // Green
+    bg: '#ECFDF5',
     border: '#A7F3D0',
     icon: 'arrow-downward',
   },
@@ -55,22 +69,27 @@ const typeConfigs = [
 
 const AddEntryScreen: React.FC = () => {
   const navigation = useNavigation();
-  const route = useRoute<any>();
+  const route = useRoute<AddEntryRouteProp>();
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
 
   const { user } = useAuth();
-  const { addEntry, entries, updateEntry } = useEntries(user?.uid);
+  const { addEntry, updateEntry } = useEntries(user?.id);
   const { showToast } = useToast();
-  const editingParamId = route?.params?.local_id;
+
+  // Params
+  const editingParamId = route.params?.local_id;
+  // Initialize type based on params, default to Expense (0)
+  const initialType = isIncome(route.params?.type) ? 1 : 0;
 
   // --- STATE ---
   const [editingLocalId, setEditingLocalId] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
-  const [typeIndex, setTypeIndex] = useState(0); // 0: Out, 1: In
+  const [typeIndex, setTypeIndex] = useState(initialType);
   const [category, setCategory] = useState(DEFAULT_CATEGORY);
   const [date, setDate] = useState<Date>(new Date());
+  const [saving, setSaving] = useState(false);
 
   // Modals
   const [categoryModalVisible, setCategoryModalVisible] = useState(false);
@@ -79,19 +98,19 @@ const AddEntryScreen: React.FC = () => {
   // --- ANIMATIONS ---
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(50)).current;
-  const colorAnim = useRef(new Animated.Value(0)).current; // 0 -> 1
+  const colorAnim = useRef(new Animated.Value(initialType)).current;
 
   const activeType = typeConfigs[typeIndex];
 
-  // Interpolate Colors based on Type (Red <-> Green)
+  // Dynamic Theme Interpolation
   const themeColor = colorAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [colors.accentRed, colors.accentGreen],
+    outputRange: ['#EF4444', '#10B981'],
   });
 
   const themeBg = colorAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: ['#FEF2F2', '#ECFDF5'], // Light Red -> Light Green
+    outputRange: ['#FEF2F2', '#ECFDF5'],
   });
 
   const themeBorder = colorAnim.interpolate({
@@ -108,65 +127,172 @@ const AddEntryScreen: React.FC = () => {
         useNativeDriver: true,
         easing: Easing.out(Easing.cubic),
       }),
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 500,
-        useNativeDriver: true,
-        easing: Easing.out(Easing.back(1.5)),
-      }),
+      Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true }),
     ]).start();
-  }, []);
+  }, [fadeAnim, slideAnim]);
 
-  // Theme Transition Effect
+  // Trigger Color Animation on Type Change
   useEffect(() => {
     Animated.timing(colorAnim, {
       toValue: typeIndex,
       duration: 300,
-      useNativeDriver: false,
+      useNativeDriver: false, // Required for color interpolation
     }).start();
-  }, [typeIndex]);
+  }, [typeIndex, colorAnim]);
 
-  // Load Data for Editing
-  useEffect(() => {
-    if (editingParamId && entries) {
-      const found = entries.find((e: any) => e.local_id === editingParamId);
-      if (found) {
-        setAmount(String(found.amount));
-        setNote(found.note ?? '');
-        setTypeIndex(found.type === 'in' ? 1 : 0);
-        setCategory(ensureCategory(found.category));
-        setDate(new Date(found.date || found.created_at));
-        setEditingLocalId(found.local_id);
-      }
+  // Helper to parse dates safely
+  const parseToDate = (v: any): Date => {
+    if (!v && v !== 0) return new Date();
+    // Numbers (could be seconds or ms)
+    if (typeof v === 'number') {
+      const n = Number(v);
+      if (n < 1e12) return new Date(n * 1000); // likely seconds
+      return new Date(n); // likely ms
     }
-  }, [editingParamId, entries]);
+    // Strings
+    if (typeof v === 'string') {
+      const p = Date.parse(v);
+      if (!Number.isNaN(p)) return new Date(p);
+      // Try parsing numeric string
+      const asNum = Number(v);
+      if (!Number.isNaN(asNum)) {
+        if (asNum < 1e12) return new Date(asNum * 1000);
+        return new Date(asNum);
+      }
+      return new Date();
+    }
+    // If it's already a Date object (or Date-like)
+    if (v instanceof Date) return v;
+
+    return new Date();
+  };
+
+  // Load Data for Editing (fresh read from SQLite)
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!editingParamId) return;
+
+    (async () => {
+      try {
+        const row = await getTransactionByLocalId(String(editingParamId));
+        if (cancelled) return;
+
+        if (!row) {
+          showToast('Transaction not found.', 'error');
+          navigation.goBack();
+          return;
+        }
+
+        // Tombstone guard
+        if ((row as any).deleted_at || Number((row as any).sync_status) === 2) {
+          showToast('This transaction is deleted and cannot be edited.', 'error');
+          navigation.goBack();
+          return;
+        }
+
+        // Optional: warn if the row has pending local changes
+        if (Number((row as any).need_sync) === 1) {
+          Alert.alert('Pending changes', 'This transaction has unsynced changes. Edit anyway?', [
+            { text: 'Cancel', style: 'cancel', onPress: () => navigation.goBack() },
+            {
+              text: 'Edit',
+              onPress: () => {
+                if (cancelled) return;
+                setAmount(String((row as any).amount ?? ''));
+                setNote((row as any).note ?? '');
+                setTypeIndex(isIncome((row as any).type) ? 1 : 0);
+                setCategory(ensureCategory((row as any).category));
+                const d = (row as any).date || (row as any).created_at;
+                setDate(parseToDate(d));
+                setEditingLocalId(String((row as any).id));
+              },
+            },
+          ]);
+          return;
+        }
+
+        setAmount(String((row as any).amount ?? ''));
+        setNote((row as any).note ?? '');
+        setTypeIndex(isIncome((row as any).type) ? 1 : 0);
+        setCategory(ensureCategory((row as any).category));
+
+        const d = (row as any).date || (row as any).created_at;
+        setDate(parseToDate(d));
+        setEditingLocalId(String((row as any).id));
+      } catch (e) {
+        if (cancelled) return;
+        showToast('Failed to load transaction.', 'error');
+        navigation.goBack();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [editingParamId, navigation, showToast]);
+
+  // Reset form when opened in Add mode (no editing param)
+  useEffect(() => {
+    if (!editingParamId) {
+      setEditingLocalId(null);
+      setAmount('');
+      setNote('');
+      // If user navigated via "Add Income" button, respect that type
+      setTypeIndex(isIncome(route.params?.type) ? 1 : 0);
+      setCategory(DEFAULT_CATEGORY);
+      setDate(new Date());
+      setSaving(false);
+    }
+  }, [editingParamId, route.params?.type]);
+
+  // Clear params / editing state when the screen loses focus to avoid stale edit mode
+  useFocusEffect(
+    useCallback(() => {
+      return () => {
+        try {
+          // Reset params on blur so next open is clean
+          navigation.setParams({ local_id: undefined } as any);
+        } catch (e) {
+          // ignore navigation errors
+        }
+        setEditingLocalId(null);
+        setSaving(false);
+      };
+    }, [navigation])
+  );
 
   // --- HANDLERS ---
+
   const handleSave = () => {
-    if (!user?.uid) {
-      showToast('Please sign in to save entries.');
+    if (saving) return;
+    if (!user?.id) {
+      showToast('Please sign in to save transactions.', 'error');
       return;
     }
 
-    // Basic Validation
-    const parsed = parseFloat(amount.replace(/,/g, ''));
-    if (!amount.trim() || isNaN(parsed) || parsed <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a value greater than 0.');
+    // Clean Amount Input (remove commas, spaces)
+    const cleanAmount = amount.replace(/,/g, '').trim();
+    const parsedAmount = parseFloat(cleanAmount);
+
+    if (!cleanAmount || isNaN(parsedAmount) || parsedAmount <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid amount greater than 0.');
       return;
     }
 
     const payload = {
-      amount: parsed,
-      type: activeType.value as 'in' | 'out',
+      amount: parsedAmount,
+      type: toCanonical(activeType.value),
       category: ensureCategory(category),
       note: note.trim(),
       currency: 'INR',
       date: date.toISOString(),
     };
 
-    showToast(editingLocalId ? 'Updating...' : 'Saving...');
-    navigation.goBack();
+    showToast(editingLocalId ? 'Updating transaction...' : 'Saving transaction...');
+    setSaving(true);
 
+    // Perform the write in background; navigate back only after the local write completes
     runInBackground(async () => {
       try {
         if (editingLocalId) {
@@ -174,24 +300,29 @@ const AddEntryScreen: React.FC = () => {
           showToast('Updated successfully');
         } else {
           await addEntry({ local_id: uuidv4(), ...payload });
-          showToast('Added successfully');
+          showToast('Transaction saved');
         }
+        // Navigate back on success
+        navigation.goBack();
       } catch (err) {
-        showToast('Failed to save');
+        console.error(err);
+        showToast('Failed to save. Please try again.', 'error');
+        setSaving(false); // Re-enable button on error
       }
     });
   };
 
-  const handleInputFocus = () => {
-    // Scroll to bottom to ensure keyboard doesn't hide input
-    setTimeout(() => {
-      scrollRef.current?.scrollToEnd({ animated: true });
-    }, 200);
+  const handleDateChange = (event: DateTimePickerEvent, selectedDate?: Date) => {
+    if (Platform.OS === 'android') {
+      setShowDatePicker(false);
+    }
+    if (event.type === 'dismissed') return;
+    if (selectedDate) setDate(selectedDate);
   };
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F8FAFC'} />
 
       <ScreenHeader
         title={editingLocalId ? 'Edit Transaction' : 'New Transaction'}
@@ -203,8 +334,7 @@ const AddEntryScreen: React.FC = () => {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        // Android needs explicit offset sometimes depending on statusbar/header
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
         <View style={styles.contentWrapper}>
           <ScrollView
@@ -214,7 +344,7 @@ const AddEntryScreen: React.FC = () => {
             keyboardShouldPersistTaps="handled"
           >
             <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
-              {/* 1. TYPE SEGMENTED CONTROL */}
+              {/* 1. TYPE TOGGLE */}
               <View style={styles.toggleWrapper}>
                 <View style={styles.toggleContainer}>
                   {typeConfigs.map((cfg, idx) => {
@@ -231,7 +361,7 @@ const AddEntryScreen: React.FC = () => {
                         <MaterialIcon
                           name={cfg.icon as any}
                           size={20}
-                          color={isActive ? cfg.color : colors.muted}
+                          color={isActive ? cfg.color : colors.muted || '#94A3B8'}
                         />
                         <Text
                           style={[
@@ -247,7 +377,7 @@ const AddEntryScreen: React.FC = () => {
                 </View>
               </View>
 
-              {/* 2. AMOUNT INPUT CARD */}
+              {/* 2. AMOUNT CARD */}
               <Animated.View
                 style={[styles.amountCard, { backgroundColor: themeBg, borderColor: themeBorder }]}
               >
@@ -263,17 +393,16 @@ const AddEntryScreen: React.FC = () => {
                     placeholderTextColor="rgba(0,0,0,0.2)"
                     keyboardType="numeric"
                     style={[styles.amountInput, { color: activeType.color }]}
-                    autoFocus={!editingLocalId}
+                    autoFocus={!editingLocalId} // Only auto-focus on fresh entry
                   />
                 </View>
               </Animated.View>
 
               {/* 3. DETAILS GRID */}
               <View style={styles.gridContainer}>
-                {/* Category Picker */}
                 <Pressable style={styles.gridCard} onPress={() => setCategoryModalVisible(true)}>
                   <View style={styles.gridIconBg}>
-                    <MaterialIcon name="category" size={22} color={colors.primary} />
+                    <MaterialIcon name="category" size={22} color={colors.primary || '#2563EB'} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.gridLabel}>Category</Text>
@@ -281,19 +410,18 @@ const AddEntryScreen: React.FC = () => {
                       {category}
                     </Text>
                   </View>
-                  <MaterialIcon name="chevron-right" size={24} color={colors.border} />
+                  <MaterialIcon name="chevron-right" size={24} color={colors.border || '#E2E8F0'} />
                 </Pressable>
 
-                {/* Date Picker */}
                 <Pressable style={styles.gridCard} onPress={() => setShowDatePicker(true)}>
-                  <View style={[styles.gridIconBg, { backgroundColor: '#eff6ff' }]}>
-                    <MaterialIcon name="event" size={22} color={colors.accentBlue} />
+                  <View style={[styles.gridIconBg, { backgroundColor: '#EFF6FF' }]}>
+                    <MaterialIcon name="event" size={22} color="#3B82F6" />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.gridLabel}>Date</Text>
                     <Text style={styles.gridValue}>{dayjs(date).format('DD MMM YYYY')}</Text>
                   </View>
-                  <MaterialIcon name="chevron-right" size={24} color={colors.border} />
+                  <MaterialIcon name="chevron-right" size={24} color={colors.border || '#E2E8F0'} />
                 </Pressable>
               </View>
 
@@ -305,15 +433,14 @@ const AddEntryScreen: React.FC = () => {
                     value={note}
                     onChangeText={setNote}
                     placeholder="What is this transaction for?"
-                    placeholderTextColor={colors.muted}
+                    placeholderTextColor={colors.muted || '#94A3B8'}
                     multiline
                     style={styles.noteInput}
-                    onFocus={handleInputFocus}
                   />
                   <MaterialIcon
                     name="edit"
                     size={18}
-                    color={colors.muted}
+                    color={colors.muted || '#94A3B8'}
                     style={styles.noteIcon}
                   />
                 </View>
@@ -336,7 +463,10 @@ const AddEntryScreen: React.FC = () => {
                         borderColor: activeType.color,
                       },
                     ]}
-                    onPress={() => setCategory(cat)}
+                    onPress={() => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      setCategory(cat);
+                    }}
                   >
                     <Text style={[styles.chipText, category === cat && { color: 'white' }]}>
                       {cat}
@@ -347,11 +477,18 @@ const AddEntryScreen: React.FC = () => {
             </Animated.View>
           </ScrollView>
 
-          {/* FLOATING FOOTER - Outside ScrollView for Stickiness */}
-          <View style={[styles.footerContainer, { paddingBottom: Platform.OS === 'ios' ? 0 : 20 }]}>
+          {/* FOOTER BUTTON */}
+          <View
+            style={[
+              styles.footerContainer,
+              { paddingBottom: Platform.OS === 'ios' ? insets.bottom : 20 },
+            ]}
+          >
             <Button
-              title={editingLocalId ? 'Update Transaction' : 'Save Transaction'}
+              title={editingLocalId ? 'Update Transaction' : 'Add Transaction'}
               onPress={handleSave}
+              loading={saving}
+              disabled={saving}
               icon={
                 <MaterialIcon name="check" size={22} color="white" style={{ marginRight: 8 }} />
               }
@@ -377,10 +514,9 @@ const AddEntryScreen: React.FC = () => {
           value={date}
           mode="date"
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          onChange={(e, d) => {
-            setShowDatePicker(false);
-            if (d) setDate(d);
-          }}
+          onChange={handleDateChange}
+          minimumDate={new Date('2000-01-01')}
+          maximumDate={new Date()} // Prevent future dates
         />
       )}
     </SafeAreaView>
@@ -390,29 +526,15 @@ const AddEntryScreen: React.FC = () => {
 export default AddEntryScreen;
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  contentWrapper: {
-    flex: 1,
-    // This allows the footer to sit at the bottom of the visible area
-    justifyContent: 'space-between',
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 40, // Extra padding so content isn't hidden behind footer
-  },
+  safeArea: { flex: 1, backgroundColor: colors.background || '#F8FAFC' },
+  contentWrapper: { flex: 1, justifyContent: 'space-between' },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 40 },
 
   /* TOGGLE */
-  toggleWrapper: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
+  toggleWrapper: { alignItems: 'center', marginBottom: 20 },
   toggleContainer: {
     flexDirection: 'row',
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: '#F1F5F9',
     borderRadius: 16,
     padding: 4,
     width: '100%',
@@ -428,18 +550,14 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   toggleBtnActive: {
-    backgroundColor: colors.card,
+    backgroundColor: '#fff',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 2,
   },
-  toggleText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.muted,
-  },
+  toggleText: { fontSize: 14, fontWeight: '600', color: colors.muted || '#64748B' },
 
   /* AMOUNT CARD */
   amountCard: {
@@ -449,80 +567,47 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     marginBottom: 24,
   },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-    marginBottom: 8,
-    opacity: 0.8,
-  },
-  amountInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  currencySymbol: {
-    fontSize: 32,
-    fontWeight: '700',
-    marginRight: 4,
-  },
-  amountInput: {
-    fontSize: 42,
-    fontWeight: '800',
-    minWidth: 100,
-    textAlign: 'center',
-    padding: 0,
-  },
+  inputLabel: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginBottom: 8, opacity: 0.8 },
+  amountInputRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  currencySymbol: { fontSize: 32, fontWeight: '700', marginRight: 4 },
+  amountInput: { fontSize: 42, fontWeight: '800', minWidth: 100, textAlign: 'center', padding: 0 },
 
   /* GRID */
-  gridContainer: {
-    gap: 12,
-    marginBottom: 24,
-  },
+  gridContainer: { gap: 12, marginBottom: 24 },
   gridCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.card,
+    backgroundColor: '#fff',
     padding: 16,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#E2E8F0',
     gap: 16,
   },
   gridIconBg: {
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#F3F4F6',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  gridLabel: {
-    fontSize: 12,
-    color: colors.muted,
-    marginBottom: 2,
-  },
-  gridValue: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.text,
-  },
+  gridLabel: { fontSize: 12, color: colors.muted || '#64748B', marginBottom: 2 },
+  gridValue: { fontSize: 16, fontWeight: '600', color: colors.text || '#1E293B' },
 
   /* NOTE INPUT */
-  noteSection: {
-    marginBottom: 24,
-  },
+  noteSection: { marginBottom: 24 },
   sectionTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: colors.text,
+    color: colors.text || '#1E293B',
     marginBottom: 10,
     marginLeft: 4,
   },
   noteInputWrapper: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: '#F1F5F9', // Muted Surface
     borderRadius: 16,
     padding: 14,
     borderWidth: 1,
@@ -532,41 +617,30 @@ const styles = StyleSheet.create({
   noteInput: {
     flex: 1,
     fontSize: 15,
-    color: colors.text,
+    color: colors.text || '#1E293B',
     textAlignVertical: 'top',
     paddingTop: 0,
     height: '100%',
   },
-  noteIcon: {
-    marginTop: 2,
-    marginLeft: 8,
-  },
+  noteIcon: { marginTop: 2, marginLeft: 8 },
 
   /* CHIPS */
-  chipScroll: {
-    paddingRight: 20,
-    gap: 10,
-    paddingBottom: 20,
-  },
+  chipScroll: { paddingRight: 20, gap: 10, paddingBottom: 20 },
   chip: {
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: colors.card,
+    backgroundColor: '#fff',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#E2E8F0',
   },
-  chipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.text,
-  },
+  chipText: { fontSize: 13, fontWeight: '600', color: colors.text || '#1E293B' },
 
   /* FOOTER */
   footerContainer: {
     paddingHorizontal: 20,
     paddingTop: 10,
-    backgroundColor: colors.background,
+    backgroundColor: colors.background || '#F8FAFC',
     borderTopWidth: 1,
     borderTopColor: 'rgba(0,0,0,0.05)',
   },

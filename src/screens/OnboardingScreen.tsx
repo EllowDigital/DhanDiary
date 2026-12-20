@@ -1,7 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useMemo } from 'react';
 import {
   View,
-  Text,
   StyleSheet,
   StatusBar,
   TouchableOpacity,
@@ -11,12 +10,11 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Text } from '@rneui/themed';
 import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 
-// Types and Utils (Mocked based on your context)
-import { RootStackParamList } from '../types/navigation';
+// --- CUSTOM IMPORTS ---
 import { colors } from '../utils/design';
 import { markOnboardingComplete } from '../utils/onboarding';
 
@@ -57,7 +55,7 @@ const SLIDES = [
     key: 'privacy',
     title: 'Secure by Design',
     description:
-      'Your financial data is encrypted and private. Secured by Firebase Auth and granular privacy controls.',
+      'Your financial data is encrypted and private. Secured by local encryption and granular privacy controls.',
     icon: 'lock',
     accent: '#059669', // Emerald
   },
@@ -73,7 +71,15 @@ const OnboardingItem = ({
   index: number;
   scrollX: Animated.Value;
 }) => {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+
+  // Responsive sizing logic
+  const isSmallScreen = width < 380 || height < 700;
+  const isTablet = width > 700;
+
+  // Circle Sizing
+  const circleSize = isTablet ? 360 : isSmallScreen ? 220 : 280;
+  const iconSize = isTablet ? 80 : isSmallScreen ? 48 : 56;
 
   // ANIMATION: Input Range based on current scroll position
   const inputRange = [(index - 1) * width, index * width, (index + 1) * width];
@@ -81,7 +87,7 @@ const OnboardingItem = ({
   // 1. Image Scale Animation (Bounces slightly)
   const imageScale = scrollX.interpolate({
     inputRange,
-    outputRange: [0.3, 1, 0.3],
+    outputRange: [0.6, 1, 0.6],
     extrapolate: 'clamp',
   });
 
@@ -102,19 +108,32 @@ const OnboardingItem = ({
   return (
     <View style={[styles.slideContainer, { width }]}>
       {/* Animated Image Section */}
-      <View style={styles.imageContainer}>
+      <View style={[styles.imageContainer, { flex: isTablet ? 0.5 : 0.6 }]}>
         <Animated.View
           style={[
             styles.circleBackground,
             {
+              width: circleSize,
+              height: circleSize,
+              borderRadius: circleSize / 2,
               backgroundColor: `${item.accent}15`, // Very light opacity
               borderColor: `${item.accent}30`,
               transform: [{ scale: imageScale }],
             },
           ]}
         >
-          <View style={[styles.iconBubble, { backgroundColor: item.accent }]}>
-            <MaterialIcon name={item.icon as any} size={56} color="#fff" />
+          <View
+            style={[
+              styles.iconBubble,
+              {
+                backgroundColor: item.accent,
+                width: circleSize * 0.4,
+                height: circleSize * 0.4,
+                borderRadius: (circleSize * 0.4) / 2,
+              },
+            ]}
+          >
+            <MaterialIcon name={item.icon as any} size={iconSize} color="#fff" />
           </View>
         </Animated.View>
       </View>
@@ -125,6 +144,7 @@ const OnboardingItem = ({
           style={[
             styles.title,
             {
+              fontSize: isSmallScreen ? 22 : 26,
               opacity: textOpacity,
               transform: [{ translateX: textTranslate }],
             },
@@ -136,6 +156,7 @@ const OnboardingItem = ({
           style={[
             styles.description,
             {
+              fontSize: isSmallScreen ? 14 : 16,
               opacity: textOpacity,
               transform: [{ translateX: textTranslate }],
             },
@@ -179,14 +200,13 @@ const Paginator = ({ data, scrollX }: { data: typeof SLIDES; scrollX: Animated.V
 
 // --- MAIN SCREEN ---
 const OnboardingScreen = () => {
-  const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList, 'Onboarding'>>();
-  const { width } = useWindowDimensions();
+  const navigation = useNavigation<any>();
   const [currentIndex, setCurrentIndex] = useState(0);
   const scrollX = useRef(new Animated.Value(0)).current;
   const listRef = useRef<FlatList>(null);
   const [completing, setCompleting] = useState(false);
 
-  // Optimizing FlatList updates
+  // Optimizing FlatList updates with useMemo
   const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
     if (viewableItems && viewableItems.length > 0) {
       setCurrentIndex(viewableItems[0].index);
@@ -199,7 +219,13 @@ const OnboardingScreen = () => {
     if (completing) return;
     setCompleting(true);
     await markOnboardingComplete();
-    navigation.replace('Auth');
+    // Use root reset to prevent going back to onboarding
+    try {
+      const { resetRoot } = await import('../utils/rootNavigation');
+      resetRoot({ index: 0, routes: [{ name: 'Auth' }] });
+    } catch (e) {
+      navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
+    }
   };
 
   const handleNext = () => {
@@ -211,14 +237,14 @@ const OnboardingScreen = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right'] as any}>
+      <StatusBar barStyle="dark-content" backgroundColor={colors.background || '#F9FAFB'} />
 
       {/* Header: Skip Button */}
       <View style={styles.header}>
         <TouchableOpacity
           onPress={completeOnboarding}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
         >
           <Text style={styles.skipText}>Skip</Text>
         </TouchableOpacity>
@@ -247,7 +273,7 @@ const OnboardingScreen = () => {
       </View>
 
       {/* Footer: Dots & Button */}
-      <View style={styles.footer}>
+      <View style={[styles.footer, { paddingBottom: Platform.OS === 'android' ? 24 : 10 }]}>
         <Paginator data={SLIDES} scrollX={scrollX} />
 
         <TouchableOpacity
@@ -272,7 +298,7 @@ const OnboardingScreen = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background, // Ensure this exists in your utils/design
+    backgroundColor: colors.background || '#F9FAFB',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -284,9 +310,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'center',
+    zIndex: 10,
   },
   skipText: {
-    color: colors.muted,
+    color: colors.muted || '#6B7280',
     fontSize: 15,
     fontWeight: '600',
   },
@@ -297,47 +324,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   imageContainer: {
-    flex: 0.6,
     justifyContent: 'center',
     alignItems: 'center',
     width: '100%',
   },
   circleBackground: {
-    width: 280, // Responsive sizing handled by parent flex/justify
-    height: 280,
-    borderRadius: 140,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
   },
   iconBubble: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
+    shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.2,
-    shadowRadius: 20,
+    shadowRadius: 16,
     elevation: 10, // Android Shadow
   },
   textContainer: {
     flex: 0.4,
     paddingHorizontal: 32,
     alignItems: 'center',
+    justifyContent: 'flex-start', // Align text to top of container
   },
   title: {
-    fontSize: 26,
     fontWeight: '800',
-    color: colors.text,
+    color: colors.text || '#111827',
     textAlign: 'center',
     marginBottom: 16,
     includeFontPadding: false,
   },
   description: {
-    fontSize: 16,
-    color: colors.muted,
+    color: colors.muted || '#6B7280',
     textAlign: 'center',
     lineHeight: 24,
     paddingHorizontal: 10,
@@ -346,9 +365,9 @@ const styles = StyleSheet.create({
   footer: {
     flex: 1, // Takes up remaining space
     width: '100%',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     paddingHorizontal: 24,
-    paddingBottom: Platform.OS === 'android' ? 40 : 20, // Extra padding for Android nav bars
+    gap: 30, // Space between dots and button
   },
   dotsContainer: {
     flexDirection: 'row',
@@ -359,17 +378,17 @@ const styles = StyleSheet.create({
   dot: {
     height: 8,
     borderRadius: 4,
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary || '#2563EB',
     marginHorizontal: 4,
   },
   button: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.primary || '#2563EB',
     flexDirection: 'row',
     height: 56,
     borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: colors.primary,
+    shadowColor: colors.primary || '#2563EB',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 10,

@@ -1,4 +1,4 @@
-import sqlite from '../db/sqlite';
+import * as localDb from '../db/localDb';
 
 type Report = {
   groupsProcessed: number;
@@ -13,24 +13,15 @@ type Report = {
  * Grouping key: `type|amount|date|category|note` (trimmed).
  * Keep the row with the newest `updated_at` and remove others.
  *
- * NOTE: This runs inside the app (uses expo-sqlite) and mutates the DB.
+ * NOTE: This runs inside the app and mutates the DB via the local DB API.
  */
 export const cleanupDuplicateLocalEntries = async (opts?: { dryRun?: boolean }) => {
   const dryRun = !!(opts && opts.dryRun);
-  const db = await sqlite.open();
-
-  const rows = await db.all<{
-    local_id: string;
-    remote_id?: string | null;
-    amount: number;
-    category?: string | null;
-    note?: string | null;
-    type: string;
-    date?: string | null;
-    created_at?: string | null;
-    updated_at?: string | null;
-  }>(
-    `SELECT local_id, remote_id, amount, category, note, type, date, created_at, updated_at FROM local_entries WHERE (remote_id IS NULL OR remote_id = '') AND is_deleted = 0`
+  // Using AsyncStorage-backed localDb shim
+  const allRows = await localDb.getEntries();
+  // Filter local-only rows
+  const rows = (allRows || []).filter(
+    (r: any) => (!r.remote_id || String(r.remote_id).trim() === '') && !r.is_deleted
   );
 
   const map: Record<string, typeof rows> = {};
@@ -68,7 +59,7 @@ export const cleanupDuplicateLocalEntries = async (opts?: { dryRun?: boolean }) 
     if (!dryRun) {
       for (const id of toRemove) {
         try {
-          await db.run('DELETE FROM local_entries WHERE local_id = ?', [id]);
+          await localDb.deleteLocalEntry(id);
           removed += 1;
         } catch (e) {
           // ignore individual failures but note them in details

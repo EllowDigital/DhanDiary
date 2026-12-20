@@ -4,8 +4,7 @@
     "name": "DhanDiary",
     "slug": "dhandiary",
     "scheme": "dhandiary",
-    "platforms": ["android", "ios"],
-    "version": "1.8.4",
+    "version": "2.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "jsEngine": "hermes",
@@ -17,33 +16,53 @@
       "backgroundColor": "#ffffff"
     },
     "ios": {
-      "supportsTablet": true,
-      "buildNumber": "184"
+      "bundleIdentifier": "com.ellowdigital.dhandiary",
+      "buildNumber": "240",
+      "supportsTablet": true
     },
     "android": {
       "package": "com.ellowdigital.dhandiary",
-      "versionCode": 184,
+      "versionCode": 240,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "category": ["BROWSABLE", "DEFAULT"],
+          "data": [
+            {
+              "scheme": "dhandiary"
+            }
+          ]
+        }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "expo-sqlite",
       "expo-updates",
+      "expo-web-browser",
       "expo-font",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow DhanDiary to use Face ID to secure your data."
+        }
+      ],
       [
         "expo-build-properties",
         {
           "android": {
             "enableHermes": true,
+            "minSdkVersion": 24,
+            "abiFilters": ["arm64-v8a"],
             "ndk": {
               "debugSymbolLevel": "NONE"
-            },
-            "abiFilters": ["arm64-v8a"],
-            "minSdkVersion": 24
+            }
           }
         }
       ]
@@ -60,14 +79,6 @@
     "extra": {
       "eas": {
         "projectId": "77c33e0a-8d3a-4f5b-afcf-72967c9af0bf"
-      },
-      "firebase": {
-        "apiKey": "AIzaSyBdxz2WiBRGaXCS-j3gKnTR-5tkHiozsE8",
-        "authDomain": "dhandiary-91f7e.firebaseapp.com",
-        "projectId": "dhandiary-91f7e",
-        "storageBucket": "dhandiary-91f7e.firebasestorage.app",
-        "messagingSenderId": "315200510366",
-        "appId": "1:315200510366:android:ca86b794964c4188521e8f"
       }
     }
   }

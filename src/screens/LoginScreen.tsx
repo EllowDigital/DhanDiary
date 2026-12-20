@@ -1,579 +1,766 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
+  Text,
+  TextInput,
+  TouchableOpacity,
   StyleSheet,
+  ActivityIndicator,
   Alert,
-  Image,
   KeyboardAvoidingView,
   Platform,
-  TouchableOpacity,
-  Animated,
-  Easing,
   ScrollView,
   StatusBar,
-  useWindowDimensions,
-  Keyboard,
+  Image,
+  AppState,
+  AppStateStatus,
+  Dimensions,
+  Animated,
+  Easing,
 } from 'react-native';
-import { Button, Text } from '@rneui/themed';
-import { useNavigation } from '@react-navigation/native';
-import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import MaterialIcon from '@expo/vector-icons/MaterialIcons';
-import FontAwesome from '@expo/vector-icons/FontAwesome';
+import { useSignIn, useOAuth, useUser, useAuth } from '@clerk/clerk-expo';
+import { Ionicons } from '@expo/vector-icons';
+import * as WebBrowser from 'expo-web-browser';
+import * as AuthSession from 'expo-auth-session';
+import { useNavigation } from '@react-navigation/native';
+import { LinearGradient } from 'expo-linear-gradient';
+import NetInfo from '@react-native-community/netinfo';
+import OfflineNotice from '../components/OfflineNotice';
 
-// Types & Services
-import { AuthStackParamList } from '../types/navigation';
-import { useToast } from '../context/ToastContext';
-import { useInternetStatus } from '../hooks/useInternetStatus';
-import {
-  loginWithEmail,
-  sendPasswordReset,
-  useGoogleAuth,
-  useGithubAuth,
-} from '../services/firebaseAuth';
-
-// Components & Utils
+// --- CUSTOM IMPORTS ---
+// Ensure these paths match your project structure
+import { syncClerkUserToNeon } from '../services/clerkUserSync';
+import { saveSession } from '../db/session';
+import { warmNeonConnection } from '../services/auth';
 import { colors } from '../utils/design';
-import FullScreenSpinner from '../components/FullScreenSpinner';
-import AuthField from '../components/AuthField';
 
-type LoginScreenNavigationProp = NativeStackNavigationProp<AuthStackParamList>;
+// Warm up browser for smoother OAuth transitions
+WebBrowser.maybeCompleteAuthSession();
 
-const getProviderErrorMessage = (error: unknown, fallback: string) => {
-  if (error && typeof error === 'object' && 'message' in error) {
-    const message = (error as any).message;
-    if (typeof message === 'string' && message.trim().length) {
-      return message;
-    }
-  }
-  if (typeof error === 'string' && error.trim().length) {
-    return error;
-  }
-  return fallback;
+const useWarmUpBrowser = () => {
+  useEffect(() => {
+    void WebBrowser.warmUpAsync();
+    return () => {
+      void WebBrowser.coolDownAsync();
+    };
+  }, []);
 };
 
+const { width, height } = Dimensions.get('window');
+
 const LoginScreen = () => {
-  const navigation = useNavigation<LoginScreenNavigationProp>();
-  const { showToast } = useToast();
-  const isOnline = useInternetStatus();
+  useWarmUpBrowser();
 
-  // Dimensions
-  const { height } = useWindowDimensions();
-  // If screen is short (like older Androids), we reduce padding
-  const isSmallScreen = height < 700;
+  const navigation = useNavigation<any>();
+  const { signIn, setActive, isLoaded } = useSignIn();
+  const { user: clerkUser, isLoaded: clerkLoaded } = useUser();
+  const { isSignedIn } = useAuth();
 
+  // OAuth Strategies
+  const { startOAuthFlow: startGoogleFlow } = useOAuth({ strategy: 'oauth_google' });
+  const { startOAuthFlow: startGithubFlow } = useOAuth({ strategy: 'oauth_github' });
+
+  // App State Management (for Android background handling)
+  const isActiveRef = useRef(true);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
+      isActiveRef.current = next === 'active';
+    });
+    return () => sub.remove();
+  }, []);
+
+  // --- STATE ---
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPass, setShowPass] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [resettingPassword, setResettingPassword] = useState(false);
-  const [socialLoading, setSocialLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [offlineVisible, setOfflineVisible] = useState(false);
+  const [offlineRetrying, setOfflineRetrying] = useState(false);
+  const [offlineAttemptsLeft, setOfflineAttemptsLeft] = useState<number | undefined>(undefined);
 
-  const { googleAvailable, signIn: startGoogleSignIn } = useGoogleAuth();
-  const { githubAvailable, signIn: startGithubSignIn } = useGithubAuth();
-
-  // --- ANIMATION ---
+  // --- ANIMATIONS ---
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const scaleAnim = useRef(new Animated.Value(0.95)).current;
+  const slideAnim = useRef(new Animated.Value(50)).current;
 
   useEffect(() => {
+    // Entrance Animation
     Animated.parallel([
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: 600,
+        duration: 800,
         useNativeDriver: true,
-        easing: Easing.out(Easing.quad),
       }),
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        friction: 7,
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 800,
+        easing: Easing.out(Easing.exp),
         useNativeDriver: true,
       }),
     ]).start();
+
+    // Pre-warm DB connection
+    warmNeonConnection().catch(() => {});
   }, []);
 
-  // --- HANDLERS ---
-  const handleLogin = async () => {
-    if (loading) return;
-    Keyboard.dismiss();
+  // --- AUTO-SYNC LOGIC ---
+  useEffect(() => {
+    if (!isSignedIn || !clerkLoaded || !clerkUser) return;
 
-    if (!email || !password)
-      return Alert.alert('Missing Fields', 'Please enter both email and password.');
+    const processSession = async () => {
+      setSyncing(true);
+      try {
+        const id = clerkUser.id;
+        const userEmail = clerkUser.primaryEmailAddress?.emailAddress || '';
+        const fullName = clerkUser.fullName;
 
-    if (!isOnline) {
-      return Alert.alert('Offline', 'An internet connection is required to sign in.');
+        if (id && userEmail) {
+          await handleSyncAndNavigate(
+            id,
+            userEmail,
+            fullName,
+            (clerkUser as any)?.imageUrl || null
+          );
+        } else {
+          navigation.reset({ index: 0, routes: [{ name: 'Announcement' }] });
+        }
+      } catch (e) {
+        console.error('Session restore failed', e);
+        setSyncing(false);
+      }
+    };
+
+    processSession();
+  }, [isSignedIn, clerkLoaded, clerkUser]);
+
+  // --- CORE HANDLERS ---
+
+  const handleSyncAndNavigate = async (
+    userId: string,
+    userEmail: string,
+    userName?: string | null,
+    userImageUrl?: string | null
+  ) => {
+    // IMPORTANT: our local DB + Neon sync expect the internal UUID from Neon,
+    // not Clerk's user id. Bridge Clerk -> internal UUID first.
+    let bridged = null as any;
+    try {
+      bridged = await syncClerkUserToNeon({
+        id: userId,
+        emailAddresses: [{ emailAddress: userEmail }],
+        fullName: userName,
+      });
+    } catch (e) {
+      bridged = null;
     }
+
+    const internalUserId = bridged?.uuid || null;
+    const effectiveEmail = bridged?.email || userEmail;
+    const effectiveName = bridged?.name || userName || 'User';
+
+    try {
+      if (internalUserId) {
+        await saveSession(
+          internalUserId,
+          effectiveName,
+          effectiveEmail,
+          userImageUrl ?? undefined,
+          userImageUrl ?? undefined
+        );
+      }
+    } catch (e) {
+      console.warn('Local session save failed', e);
+    }
+
+    setSyncing(false);
+    setLoading(false);
+    navigation.reset({ index: 0, routes: [{ name: 'Announcement' }] });
+  };
+
+  const offlineManualRetry = async () => {
+    setOfflineRetrying(true);
+    setOfflineAttemptsLeft((v) => (typeof v === 'number' ? Math.max(0, v - 1) : undefined));
+    try {
+      const net = await NetInfo.fetch();
+      if (net.isConnected) {
+        setOfflineVisible(false);
+        setOfflineRetrying(false);
+        setLoading(true);
+        try {
+          if (!signIn) {
+            setLoading(false);
+            return;
+          }
+          const result = await signIn.create({ identifier: email, password });
+          if (result.status === 'complete') {
+            await setActive({ session: result.createdSessionId });
+          } else if (
+            result.status === 'needs_first_factor' ||
+            result.status === 'needs_second_factor'
+          ) {
+            navigation.navigate('VerifyEmail', { email, mode: 'signin' });
+          } else {
+            Alert.alert(
+              'Verification Required',
+              `Status: ${result.status}. Please check your email.`
+            );
+            setLoading(false);
+          }
+        } catch (err: any) {
+          const msg = err.errors?.[0]?.message || 'Invalid credentials.';
+          try {
+            const net = await NetInfo.fetch();
+            if (!net.isConnected) {
+              setOfflineAttemptsLeft(3);
+              setOfflineVisible(true);
+              setLoading(false);
+              return false;
+            }
+          } catch (e) {}
+          Alert.alert('Login Failed', msg);
+          setLoading(false);
+        }
+      }
+    } catch (e) {
+      setOfflineRetrying(false);
+    }
+  };
+
+  const onSignInPress = async () => {
+    if (!isLoaded) return;
+    if (!email || !password)
+      return Alert.alert('Missing Info', 'Please enter both email and password.');
+
+    setLoading(true);
+
+    const MAX_ATTEMPTS = 3;
+
+    const doSignIn = async () => {
+      try {
+        if (!signIn) {
+          setLoading(false);
+          return false;
+        }
+        const result = await signIn.create({ identifier: email, password });
+
+        if (result.status === 'complete') {
+          await setActive({ session: result.createdSessionId });
+          return true;
+        }
+
+        if (result.status === 'needs_first_factor' || result.status === 'needs_second_factor') {
+          navigation.navigate('VerifyEmail', { email, mode: 'signin' });
+          setLoading(false);
+          return true;
+        }
+
+        Alert.alert('Verification Required', `Status: ${result.status}. Please check your email.`);
+        setLoading(false);
+        return false;
+      } catch (err: any) {
+        const msg = err.errors?.[0]?.message || 'Invalid credentials.';
+        const code = err.errors?.[0]?.code;
+        try {
+          const net = await NetInfo.fetch();
+          if (!net.isConnected) {
+            setOfflineAttemptsLeft(3);
+            setOfflineVisible(true);
+            setLoading(false);
+            return false;
+          }
+        } catch (e) {}
+
+        if (code === 'strategy_for_user_invalid') {
+          Alert.alert(
+            'Wrong Method',
+            'This email uses social login. Please click the Google or GitHub button below.'
+          );
+        } else if (code === 'form_identifier_not_found') {
+          Alert.alert(
+            'Account Not Found',
+            'No account found with this email. Please create an account.'
+          );
+        } else {
+          Alert.alert('Login Failed', msg);
+        }
+        setLoading(false);
+        return false;
+      }
+    };
+
+    try {
+      const net = await NetInfo.fetch();
+      if (net.isConnected) {
+        await doSignIn();
+        return;
+      }
+    } catch (e) {
+      // ignore net check error
+    }
+
+    // Offline: show OfflineNotice and attempt exponential backoff retries
+    setOfflineVisible(true);
+    setOfflineRetrying(true);
+    setOfflineAttemptsLeft(MAX_ATTEMPTS);
+
+    let attemptsLeft = MAX_ATTEMPTS;
+    while (attemptsLeft > 0) {
+      const waitMs = Math.pow(2, MAX_ATTEMPTS - attemptsLeft) * 1000; // 1s,2s,4s
+      await new Promise((r) => setTimeout(r, waitMs));
+      try {
+        const net = await NetInfo.fetch();
+        if (net.isConnected) {
+          setOfflineVisible(false);
+          setOfflineRetrying(false);
+          await doSignIn();
+          return;
+        }
+      } catch (e) {
+        // continue
+      }
+      attemptsLeft -= 1;
+      setOfflineAttemptsLeft(attemptsLeft);
+    }
+
+    // exhausted
+    setOfflineRetrying(false);
+    setLoading(false);
+  };
+
+  const onSocialLogin = async (strategy: 'google' | 'github') => {
+    if (!isLoaded || loading) return;
+    if (Platform.OS === 'android' && !isActiveRef.current) return;
 
     setLoading(true);
     try {
-      await loginWithEmail(email, password);
-      showToast('Welcome back!');
-      (navigation.getParent() as any)?.replace('Main');
-    } catch (err: any) {
-      const msg = err?.message || String(err);
-      if (msg.toLowerCase().includes('timed out')) {
-        Alert.alert('Connection Timeout', 'The request took too long.', [
-          { text: 'Retry', onPress: handleLogin },
-          { text: 'Cancel', style: 'cancel' },
-        ]);
+      const startFlow = strategy === 'google' ? startGoogleFlow : startGithubFlow;
+      const { createdSessionId, setActive: setSession } = await startFlow({
+        // Use the app scheme so Android can route back into the app.
+        // If running inside Expo Go, custom schemes won't work reliably.
+        redirectUrl: AuthSession.makeRedirectUri({ scheme: 'dhandiary', path: 'oauth-callback' }),
+      });
+
+      if (createdSessionId && setSession) {
+        await setSession({ session: createdSessionId });
       } else {
-        Alert.alert('Login Failed', 'Invalid credentials or server error.');
+        setLoading(false);
       }
-    } finally {
+    } catch (err: any) {
+      if (!err.message?.includes('cancelled')) {
+        Alert.alert('Social Login Failed', 'Please try again.');
+      }
       setLoading(false);
     }
   };
 
-  const handleForgotPassword = async () => {
-    if (!email) {
-      return Alert.alert('Enter Email', 'Add your account email above so we can send reset steps.');
-    }
-    setResettingPassword(true);
-    try {
-      await sendPasswordReset(email);
-      Alert.alert('Email Sent', 'Check your inbox for reset instructions.');
-    } catch (err: any) {
-      const msg = err?.message || 'Unable to send reset email right now.';
-      Alert.alert('Reset Failed', msg);
-    } finally {
-      setResettingPassword(false);
-    }
-  };
-
-  const handleGoogleLogin = async () => {
-    if (!googleAvailable) return;
-    setSocialLoading(true);
-    try {
-      await startGoogleSignIn();
-    } catch (err) {
-      Alert.alert(
-        'Google Login Failed',
-        getProviderErrorMessage(err, 'Unable to connect to Google right now.')
-      );
-    } finally {
-      setSocialLoading(false);
-    }
-  };
-
-  const handleGithubLogin = async () => {
-    if (!githubAvailable) return;
-    setSocialLoading(true);
-    try {
-      await startGithubSignIn();
-    } catch (err) {
-      Alert.alert(
-        'GitHub Login Failed',
-        getProviderErrorMessage(err, 'Unable to connect to GitHub right now.')
-      );
-    } finally {
-      setSocialLoading(false);
-    }
-  };
-
-  const spinnerVisible = loading || socialLoading;
-  const spinnerMessage = loading
-    ? 'Authenticating...'
-    : socialLoading
-      ? 'Contacting provider...'
-      : 'Authenticating...';
-
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={{ flex: 1 }}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
-      >
-        <ScrollView
-          contentContainerStyle={[
-            styles.scrollContent,
-            { minHeight: isSmallScreen ? '100%' : '90%', justifyContent: 'center' },
-          ]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          bounces={false}
+      {/* Background Gradient */}
+      <LinearGradient
+        colors={['#E0F2FE', '#F0F9FF', '#FFFFFF']}
+        style={StyleSheet.absoluteFill}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+      />
+
+      <SafeAreaView style={{ flex: 1 }} edges={['top', 'left', 'right'] as any}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
         >
-          <Animated.View
-            style={[styles.card, { opacity: fadeAnim, transform: [{ scale: scaleAnim }] }]}
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
           >
-            {/* --- HEADER ROW (Logo Left | Text Right) --- */}
-            <View style={styles.brandHeader}>
-              <View style={styles.logoContainer}>
+            {/* Top Brand Section */}
+            <Animated.View style={[styles.brandSection, { opacity: fadeAnim }]}>
+              <View style={styles.logoCircle}>
                 <Image
                   source={require('../../assets/splash-icon.png')}
                   style={styles.logo}
                   resizeMode="contain"
                 />
               </View>
-              <View style={styles.brandTexts}>
-                <Text style={styles.appName}>DhanDiary</Text>
-                <Text style={styles.appTagline}>Sign in to continue</Text>
-              </View>
-            </View>
+              <Text style={styles.brandTitle}>DhanDiary</Text>
+              <Text style={styles.brandSubtitle}>Master your finances</Text>
+            </Animated.View>
 
-            {/* TRUST BADGES */}
-            <View style={styles.trustRow}>
-              <View style={styles.trustBadge}>
-                <MaterialIcon name="lock" size={14} color={colors.primary} />
-                <Text style={styles.trustText}>Encrypted</Text>
-              </View>
-              <View style={styles.dividerVertical} />
-              <View style={styles.trustBadge}>
-                <MaterialIcon name="cloud-sync" size={14} color={colors.accentGreen || '#4CAF50'} />
-                <Text style={styles.trustText}>Cloud Sync</Text>
-              </View>
-            </View>
+            {/* Bottom Sheet Form */}
+            <Animated.View
+              style={[
+                styles.formSheet,
+                {
+                  opacity: fadeAnim,
+                  transform: [{ translateY: slideAnim }],
+                },
+              ]}
+            >
+              <Text style={styles.welcomeText}>Welcome Back!</Text>
+              <Text style={styles.promptText}>Please sign in to continue</Text>
 
-            {/* DIVIDER */}
-            <View style={styles.divider} />
-
-            {/* --- FORM SECTION --- */}
-            <View style={styles.formContainer}>
-              <AuthField
-                icon="mail-outline"
-                placeholder="Email Address"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoComplete="email"
-                value={email}
-                onChangeText={setEmail}
-                containerStyle={styles.fieldSpacing}
-              />
-
-              <AuthField
-                icon="lock-outline"
-                placeholder="Password"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry={!showPass}
-                rightAccessory={
-                  <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeIcon}>
-                    <MaterialIcon
-                      name={showPass ? 'visibility' : 'visibility-off'}
-                      color={colors.muted || '#999'}
-                      size={22}
-                    />
-                  </TouchableOpacity>
-                }
-              />
-
-              <TouchableOpacity
-                style={styles.forgotPassContainer}
-                onPress={handleForgotPassword}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                disabled={resettingPassword}
-              >
-                <Text style={styles.forgotPassText}>
-                  {resettingPassword ? 'Sending reset...' : 'Forgot Password?'}
-                </Text>
-              </TouchableOpacity>
-
-              <Button
-                title={loading ? 'Verifying...' : 'Sign In'}
-                onPress={handleLogin}
-                loading={loading}
-                disabled={loading || !isOnline}
-                buttonStyle={styles.primaryButton}
-                containerStyle={styles.buttonContainer}
-                titleStyle={styles.buttonText}
-                icon={
-                  !loading ? (
-                    <MaterialIcon name="login" size={20} color="white" style={{ marginRight: 8 }} />
-                  ) : undefined
-                }
-              />
-
-              {(googleAvailable || githubAvailable) && (
-                <View style={styles.socialWrapper}>
-                  <View style={styles.socialDivider}>
-                    <View style={styles.socialLine} />
-                    <Text style={styles.socialText}>or continue with</Text>
-                    <View style={styles.socialLine} />
-                  </View>
-
-                  <View style={styles.socialButtonsRow}>
-                    {googleAvailable && (
-                      <Button
-                        type="outline"
-                        icon={
-                          <FontAwesome
-                            name="google"
-                            size={18}
-                            color={colors.primary}
-                            style={{ marginRight: 8 }}
-                          />
-                        }
-                        title="Google"
-                        onPress={handleGoogleLogin}
-                        disabled={socialLoading}
-                        buttonStyle={styles.socialButton}
-                        titleStyle={styles.socialButtonText}
-                        containerStyle={styles.socialButtonContainer}
-                      />
-                    )}
-                    {githubAvailable && (
-                      <Button
-                        type="outline"
-                        icon={
-                          <FontAwesome
-                            name="github"
-                            size={18}
-                            color={colors.primary}
-                            style={{ marginRight: 8 }}
-                          />
-                        }
-                        title="GitHub"
-                        onPress={handleGithubLogin}
-                        disabled={socialLoading}
-                        buttonStyle={styles.socialButton}
-                        titleStyle={styles.socialButtonText}
-                        containerStyle={styles.socialButtonContainer}
-                      />
-                    )}
-                  </View>
+              {/* Inputs */}
+              <View style={styles.inputGroup}>
+                <View style={styles.inputContainer}>
+                  <Ionicons
+                    name="mail"
+                    size={20}
+                    color={colors.muted || '#94A3B8'}
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Email Address"
+                    placeholderTextColor="#94A3B8"
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                  />
                 </View>
-              )}
-            </View>
 
-            {/* --- FOOTER INSIDE CARD --- */}
-            <View style={styles.footerRow}>
-              <Text style={styles.footerText}>New here?</Text>
-              <TouchableOpacity onPress={() => navigation.navigate('Register')}>
-                <Text style={styles.linkText}>Create Account</Text>
+                <View style={styles.inputContainer}>
+                  <Ionicons
+                    name="lock-closed"
+                    size={20}
+                    color={colors.muted || '#94A3B8'}
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Password"
+                    placeholderTextColor="#94A3B8"
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                  />
+                  <TouchableOpacity
+                    onPress={() => setShowPassword(!showPassword)}
+                    style={styles.eyeBtn}
+                  >
+                    <Ionicons name={showPassword ? 'eye' : 'eye-off'} size={20} color="#94A3B8" />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Login Button */}
+              <TouchableOpacity
+                style={[styles.primaryBtn, loading && styles.disabledBtn]}
+                onPress={onSignInPress}
+                disabled={loading}
+                activeOpacity={0.8}
+              >
+                {loading ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>Sign In</Text>
+                )}
               </TouchableOpacity>
-            </View>
-          </Animated.View>
 
-          {/* SECURITY BADGE (Outside card, at bottom) */}
-          <View style={styles.securityBadge}>
-            <MaterialIcon name="security" size={14} color={colors.muted || '#999'} />
-            <Text style={styles.securityText}>Secured by DhanDiary</Text>
+              {/* Forgot Password Link - ADDED HERE */}
+              <TouchableOpacity
+                style={styles.forgotPasswordContainer}
+                onPress={() => navigation.navigate('ForgotPassword', { email })}
+              >
+                <Text style={styles.forgotPasswordText}>Forgot Password?</Text>
+              </TouchableOpacity>
+
+              {/* Divider */}
+              <View style={styles.dividerContainer}>
+                <View style={styles.line} />
+                <Text style={styles.dividerText}>or continue with</Text>
+                <View style={styles.line} />
+              </View>
+
+              {/* Social Buttons */}
+              <View style={styles.socialRow}>
+                <TouchableOpacity style={styles.socialBtn} onPress={() => onSocialLogin('google')}>
+                  <Image
+                    source={{ uri: 'https://cdn-icons-png.flaticon.com/512/300/300221.png' }}
+                    style={styles.socialIcon}
+                  />
+                  <Text style={styles.socialBtnText}>Google</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity style={styles.socialBtn} onPress={() => onSocialLogin('github')}>
+                  <Image
+                    source={{ uri: 'https://cdn-icons-png.flaticon.com/512/25/25231.png' }}
+                    style={styles.socialIcon}
+                    resizeMode="contain"
+                  />
+                  <Text style={styles.socialBtnText}>GitHub</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Footer */}
+              <View style={styles.footer}>
+                <Text style={styles.footerText}>New user? </Text>
+                <TouchableOpacity onPress={() => navigation.navigate('Register')}>
+                  <Text style={styles.linkText}>Create Account</Text>
+                </TouchableOpacity>
+              </View>
+            </Animated.View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+
+      {/* Offline Notice */}
+      <OfflineNotice
+        visible={offlineVisible}
+        retrying={offlineRetrying}
+        attemptsLeft={offlineAttemptsLeft}
+        onRetry={offlineManualRetry}
+        onClose={() => {
+          setOfflineVisible(false);
+          setOfflineRetrying(false);
+          setLoading(false);
+        }}
+      />
+
+      {/* Sync Overlay */}
+      {syncing && (
+        <View style={styles.overlay}>
+          <View style={styles.syncBox}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={styles.syncText}>Syncing your vault...</Text>
           </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-
-      <FullScreenSpinner visible={spinnerVisible} message={spinnerMessage} />
-    </SafeAreaView>
+        </View>
+      )}
+    </View>
   );
 };
 
-export default LoginScreen;
-
-/* -------------------------------------
-   STYLES
-------------------------------------- */
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#F0F2F5', // Light grey background for the whole screen
-  },
+  container: { flex: 1 },
   scrollContent: {
     flexGrow: 1,
-    padding: 20,
-    paddingBottom: 50, // Extra space at bottom for scrolling
+    justifyContent: 'space-between',
   },
 
-  /* MAIN CARD STYLE */
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
-    width: '100%',
-    maxWidth: 450, // Limits width on tablets
-    alignSelf: 'center',
-
-    // Smooth shadow
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 5,
-  },
-
-  /* HEADER ROW: LOGO + TEXT */
-  brandHeader: {
-    flexDirection: 'row',
+  /* BRAND SECTION */
+  brandSection: {
     alignItems: 'center',
-    marginBottom: 20,
+    marginTop: height * 0.08,
+    marginBottom: 40,
   },
-  // --- UPDATED LOGO CONTAINER (No Border, Transparent) ---
-  logoContainer: {
-    width: 56,
-    height: 56,
-    alignItems: 'center',
+  logoCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 24,
+    backgroundColor: '#fff',
     justifyContent: 'center',
-    marginRight: 12,
-    // Removed borderWidth, borderColor, and backgroundColor
+    alignItems: 'center',
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.15,
+    shadowRadius: 20,
+    marginBottom: 16,
+    elevation: 10,
   },
   logo: {
-    width: 56, // Full size of container
-    height: 56,
+    width: 50,
+    height: 50,
   },
-  brandTexts: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  appName: {
-    fontSize: 22,
+  brandTitle: {
+    fontSize: 28,
     fontWeight: '800',
-    color: colors.text,
-    letterSpacing: 0.5,
-    marginBottom: 2,
+    color: '#0F172A',
+    letterSpacing: -0.5,
   },
-  appTagline: {
-    fontSize: 14,
-    color: colors.muted || '#666',
+  brandSubtitle: {
+    fontSize: 16,
+    color: '#64748B',
+    marginTop: 4,
     fontWeight: '500',
   },
 
-  /* TRUST BADGES */
-  trustRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F8F9FA',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 50,
-    alignSelf: 'center',
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#E9ECEF',
-  },
-  trustBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dividerVertical: {
-    width: 1,
-    height: 12,
-    backgroundColor: '#DDE2E5',
-    marginHorizontal: 12,
-  },
-  trustText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.subtleText || '#555',
-  },
-
-  divider: {
-    height: 1,
-    backgroundColor: '#F0F0F0',
-    width: '100%',
-    marginBottom: 24,
-  },
-
-  /* FORM */
-  formContainer: {
-    width: '100%',
-  },
-  fieldSpacing: {
-    marginBottom: 16,
-  },
-  eyeIcon: {
-    padding: 8,
-  },
-  forgotPassContainer: {
-    alignSelf: 'flex-end',
-    marginBottom: 24,
-    marginTop: 4,
-  },
-  forgotPassText: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-
-  socialWrapper: {
-    marginTop: 24,
-  },
-  socialDivider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  socialLine: {
+  /* FORM SHEET */
+  formSheet: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 40,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 16,
+    elevation: 20,
     flex: 1,
-    height: 1,
-    backgroundColor: '#E0E0E0',
   },
-  socialText: {
-    marginHorizontal: 12,
-    fontSize: 12,
-    color: colors.muted || '#777',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-  },
-  socialButtonsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  socialButton: {
-    borderRadius: 10,
-    borderColor: colors.border || '#DDD',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  socialButtonText: {
-    color: colors.primary,
+  welcomeText: {
+    fontSize: 24,
     fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 8,
   },
-  socialButtonContainer: {
+  promptText: {
+    fontSize: 14,
+    color: '#64748B',
+    marginBottom: 24,
+  },
+
+  /* INPUTS */
+  inputGroup: {
+    gap: 16,
+    marginBottom: 24,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    height: 56,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  inputIcon: {
+    marginRight: 12,
+  },
+  input: {
     flex: 1,
+    height: '100%',
+    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  eyeBtn: {
+    padding: 8,
   },
 
   /* BUTTONS */
-  primaryButton: {
-    backgroundColor: colors.primary,
-    paddingVertical: 14,
-    borderRadius: 12,
+  primaryBtn: {
+    backgroundColor: '#2563EB',
+    height: 56,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  buttonContainer: {
-    width: '100%',
-    borderRadius: 12,
+  disabledBtn: {
+    opacity: 0.7,
   },
-  buttonText: {
+  primaryBtnText: {
+    color: '#fff',
     fontSize: 16,
     fontWeight: '700',
   },
 
+  /* FORGOT PASSWORD */
+  forgotPasswordContainer: {
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  forgotPasswordText: {
+    color: '#64748B',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  /* DIVIDER */
+  dividerContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 24,
+  },
+  line: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#E2E8F0',
+  },
+  dividerText: {
+    marginHorizontal: 16,
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+  },
+
+  /* SOCIAL */
+  socialRow: {
+    flexDirection: 'row',
+    gap: 16,
+    marginBottom: 32,
+  },
+  socialBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    height: 50,
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.03,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  socialIcon: {
+    width: 20,
+    height: 20,
+    marginRight: 8,
+  },
+  socialBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1E293B',
+  },
+
   /* FOOTER */
-  footerRow: {
+  footer: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 24,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#F5F5F5',
   },
   footerText: {
-    color: colors.muted || '#888',
+    color: '#64748B',
     fontSize: 14,
-    marginRight: 6,
   },
   linkText: {
-    color: colors.primary,
+    color: '#2563EB',
     fontWeight: '700',
     fontSize: 14,
   },
 
-  /* BOTTOM BADGE */
-  securityBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  /* OVERLAY */
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(255,255,255,0.95)',
     justifyContent: 'center',
-    marginTop: 24,
-    gap: 6,
-    opacity: 0.6,
+    alignItems: 'center',
+    zIndex: 999,
   },
-  securityText: {
-    fontSize: 12,
-    color: colors.muted || '#999',
-    fontWeight: '500',
+  syncBox: {
+    backgroundColor: '#fff',
+    padding: 32,
+    borderRadius: 24,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.1,
+    shadowRadius: 24,
+    elevation: 10,
+  },
+  syncText: {
+    color: '#0F172A',
+    marginTop: 16,
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
+
+export default LoginScreen;

@@ -1,155 +1,231 @@
-import * as SQLite from 'expo-sqlite';
-import * as FileSystem from 'expo-file-system';
+import sqliteClient, { runAsync, getAllAsync } from './sqliteClient';
 
-type DB = {
-  name: string;
-  raw: any;
-  run: (sql: string, params?: any[]) => Promise<void>;
-  all: <T = any>(sql: string, params?: any[]) => Promise<T[]>;
-  get: <T = any>(sql: string, params?: any[]) => Promise<T | null>;
-  exec: (sql: string) => Promise<void>;
-};
-
-const DB_NAME = 'dhandiary.db';
-let DB_INSTANCE: Promise<DB> | null = null;
-let LAST_DB: DB | null = null;
-
-const open = async (): Promise<DB> => {
-  if (DB_INSTANCE) return DB_INSTANCE;
-
-  DB_INSTANCE = (async () => {
-    let raw: any;
-    // Different expo-sqlite versions expose openDatabase or openDatabaseSync/openDatabaseAsync.
-    if ((SQLite as any).openDatabaseAsync) {
-      raw = await (SQLite as any).openDatabaseAsync(DB_NAME);
-    } else if ((SQLite as any).openDatabaseSync) {
-      raw = (SQLite as any).openDatabaseSync(DB_NAME);
-    } else if ((SQLite as any).openDatabase) {
-      raw = (SQLite as any).openDatabase(DB_NAME);
-    } else {
-      // fallback: try calling as any
-      raw = (SQLite as any).openDatabaseSync ? (SQLite as any).openDatabaseSync(DB_NAME) : null;
-    }
-
-    const run = (sql: string, params: any[] = []) =>
-      new Promise<void>((resolve, reject) => {
-        try {
-          if (raw.runAsync) {
-            raw
-              .runAsync(sql, params)
-              .then(() => resolve())
-              .catch(reject);
-            return;
-          }
-          raw.transaction((tx: any) => {
-            tx.executeSql(
-              sql,
-              params,
-              () => resolve(),
-              (_: any, err: any) => reject(err)
-            );
-          }, reject);
-        } catch (e) {
-          reject(e);
-        }
-      });
-
-    const all = <T = any>(sql: string, params: any[] = []) =>
-      new Promise<T[]>((resolve, reject) => {
-        try {
-          if (raw.getAllAsync) {
-            raw.getAllAsync(sql, params).then(resolve).catch(reject);
-            return;
-          }
-          raw.transaction((tx: any) => {
-            tx.executeSql(
-              sql,
-              params,
-              (_tx: any, res: any) => {
-                const out: any[] = [];
-                for (let i = 0; i < res.rows.length; i++) out.push(res.rows.item(i));
-                resolve(out as T[]);
-              },
-              (_: any, err: any) => reject(err)
-            );
-          }, reject);
-        } catch (e) {
-          reject(e);
-        }
-      });
-
-    const get = async <T = any>(sql: string, params: any[] = []) => {
-      const rows = await all<T>(sql, params);
-      return rows && rows.length ? rows[0] : null;
-    };
-
-    const exec = async (sql: string) => {
-      // execute single statement
-      return run(sql, []);
-    };
-
-    const db: DB = { name: DB_NAME, raw, run, all, get, exec };
-
-    // enable WAL for better concurrency; best-effort
-    try {
-      await db.exec('PRAGMA journal_mode = WAL');
-    } catch (e) {
-      /* ignore */
-    }
-
-    LAST_DB = db;
-    return db;
-  })();
-
-  return DB_INSTANCE;
-};
-
-const close = async () => {
+/**
+ * Ensure the required tables exist. This function is async-safe and idempotent.
+ * It should be called once on app startup before any DB reads/writes.
+ */
+export async function initDB(): Promise<void> {
   try {
-    const db = LAST_DB || (DB_INSTANCE ? await DB_INSTANCE : null);
-    if (!db || !db.raw) return;
-    const raw = db.raw;
-    if (typeof raw.closeAsync === 'function') {
-      await raw.closeAsync();
-    } else if (typeof raw.close === 'function') {
-      raw.close();
-    } else if (raw._db && typeof raw._db.close === 'function') {
-      raw._db.close();
+    await executeSqlAsync(`CREATE TABLE IF NOT EXISTS transactions(
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL,
+      client_id TEXT,
+      amount REAL NOT NULL,
+      type TEXT NOT NULL CHECK(type IN ('income','expense')),
+      category TEXT,
+      note TEXT,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      date TEXT NOT NULL,
+      server_version INTEGER NOT NULL DEFAULT 0,
+      sync_status INTEGER NOT NULL DEFAULT 0,
+      need_sync INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT NULL,
+      updated_at INTEGER,
+      deleted_at TEXT DEFAULT NULL
+    );`);
+
+    await executeSqlAsync(`CREATE TABLE IF NOT EXISTS categories(
+      id TEXT PRIMARY KEY NOT NULL,
+      user_id TEXT NOT NULL,
+      name TEXT,
+      type TEXT,
+      updated_at INTEGER,
+      sync_status INTEGER DEFAULT 0
+    );`);
+
+    await executeSqlAsync(`CREATE TABLE IF NOT EXISTS meta(
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT
+    );`);
+
+    if (__DEV__) console.log('[sqlite] initialized');
+    // Ensure optional local schema upgrades run immediately after init
+    try {
+      await ensureLocalSchemaUpgrades();
+    } catch (e) {
+      if (__DEV__) console.warn('[sqlite] ensureLocalSchemaUpgrades error during init', e);
     }
   } catch (e) {
-    // ignore close failures
-  } finally {
-    LAST_DB = null;
-    DB_INSTANCE = null;
+    if (__DEV__) console.warn('[sqlite] init error', e);
+    throw e;
   }
-};
+}
 
-const resolveSqliteDir = () => {
-  const fsAny = FileSystem as any;
-  const documentDir = typeof fsAny.documentDirectory === 'string' ? fsAny.documentDirectory : null;
-  const cacheDir = typeof fsAny.cacheDirectory === 'string' ? fsAny.cacheDirectory : null;
-  if (documentDir) return `${documentDir}SQLite`;
-  if (cacheDir) return `${cacheDir}SQLite`;
-  return null;
-};
+// Ensure optional migration columns exist (idempotent)
+export async function ensureLocalSchemaUpgrades(): Promise<void> {
+  // Serialize upgrades so concurrent callers (startup + delete-account re-init)
+  // do not race and attempt ALTER TABLE twice (causing duplicate-column errors).
+  if (schemaUpgradePromise) return schemaUpgradePromise;
 
-const deleteDbFile = async () => {
-  await close();
-  const baseDir = resolveSqliteDir();
-  if (!baseDir) return;
-
-  const suffixes = ['', '-wal', '-shm'];
-  for (const suffix of suffixes) {
-    const path = `${baseDir}/${DB_NAME}${suffix}`;
+  schemaUpgradePromise = (async () => {
     try {
-      const info = await FileSystem.getInfoAsync(path);
-      if (info.exists) {
-        await FileSystem.deleteAsync(path, { idempotent: true });
+      // Check for server_version column using PRAGMA table_info
+      // Use the lower-level `getAllAsync` to ensure PRAGMA returns rows
+      // (PRAGMA is not a SELECT and would be treated as non-select otherwise).
+      const cols = (await getAllAsync("PRAGMA table_info('transactions');")) || [];
+      const names = cols.map((c: any) => c.name);
+      if (!names.includes('server_version')) {
+        try {
+          await executeSqlAsync(
+            'ALTER TABLE transactions ADD COLUMN server_version INTEGER DEFAULT 0;'
+          );
+          if (__DEV__) console.log('[sqlite] added server_version column');
+        } catch (e) {
+          const msg = String((e as any)?.message || e);
+          if (!msg.toLowerCase().includes('duplicate column')) {
+            if (__DEV__) console.warn('[sqlite] failed to add server_version column', e);
+          }
+        }
+      }
+      // Add missing columns introduced in later schema versions
+      if (!names.includes('currency')) {
+        try {
+          await executeSqlAsync("ALTER TABLE transactions ADD COLUMN currency TEXT DEFAULT 'INR';");
+          if (__DEV__) console.log('[sqlite] added currency column');
+        } catch (e) {
+          const msg = String((e as any)?.message || e);
+          if (!msg.toLowerCase().includes('duplicate column')) {
+            if (__DEV__) console.warn('[sqlite] failed to add currency column', e);
+          }
+        }
+      }
+
+      if (!names.includes('created_at')) {
+        try {
+          await executeSqlAsync(
+            'ALTER TABLE transactions ADD COLUMN created_at TEXT DEFAULT NULL;'
+          );
+          if (__DEV__) console.log('[sqlite] added created_at column');
+        } catch (e) {
+          const msg = String((e as any)?.message || e);
+          if (!msg.toLowerCase().includes('duplicate column')) {
+            if (__DEV__) console.warn('[sqlite] failed to add created_at column', e);
+          }
+        }
+      }
+
+      if (!names.includes('deleted_at')) {
+        try {
+          await executeSqlAsync(
+            'ALTER TABLE transactions ADD COLUMN deleted_at TEXT DEFAULT NULL;'
+          );
+          if (__DEV__) console.log('[sqlite] added deleted_at column');
+        } catch (e) {
+          const msg = String((e as any)?.message || e);
+          if (!msg.toLowerCase().includes('duplicate column')) {
+            if (__DEV__) console.warn('[sqlite] failed to add deleted_at column', e);
+          }
+        }
+      }
+
+      // Normalize existing date/created_at/updated_at formats for consistency.
+      // This will convert mixed numeric/string dates into ISO strings (for date/created_at)
+      // and epoch ms for updated_at. This preserves the original moment while making
+      // client-side grouping and sorting reliable across devices.
+      try {
+        const rows =
+          (await getAllAsync('SELECT id, date, created_at, updated_at FROM transactions;')) || [];
+        for (const r of rows) {
+          try {
+            const toIso = (v: any, fallbackMs?: number) => {
+              if (v == null) return fallbackMs ? new Date(fallbackMs).toISOString() : null;
+              if (v instanceof Date) return v.toISOString();
+              const n = Number(v);
+              if (!Number.isNaN(n)) {
+                const ms = n < 1e12 ? n * 1000 : n;
+                return new Date(ms).toISOString();
+              }
+              const parsed = Date.parse(String(v));
+              if (!Number.isNaN(parsed)) return new Date(parsed).toISOString();
+              return fallbackMs ? new Date(fallbackMs).toISOString() : null;
+            };
+
+            const normUpdated = (() => {
+              const u = r.updated_at;
+              if (u == null) return null;
+              const n = Number(u);
+              if (!Number.isNaN(n)) return n < 1e12 ? n * 1000 : n;
+              const parsed = Date.parse(String(u));
+              return Number.isNaN(parsed) ? null : parsed;
+            })();
+
+            const newDate = toIso(r.date, normUpdated ?? Date.now());
+            const newCreated = toIso(r.created_at, normUpdated ?? Date.now());
+            const newUpdated = normUpdated ?? null;
+
+            const needUpdate =
+              (newDate && String(newDate) !== String(r.date)) ||
+              (newCreated && String(newCreated) !== String(r.created_at)) ||
+              (newUpdated && Number(newUpdated) !== Number(r.updated_at));
+
+            if (needUpdate) {
+              await executeSqlAsync(
+                'UPDATE transactions SET date = ?, created_at = ?, updated_at = ? WHERE id = ?; ',
+                [newDate ?? r.date, newCreated ?? r.created_at, newUpdated ?? r.updated_at, r.id]
+              );
+              if (__DEV__) console.log('[sqlite] normalized transaction dates for', r.id);
+            }
+          } catch (e) {
+            if (__DEV__) console.warn('[sqlite] failed to normalize row', r && r.id, e);
+          }
+        }
+      } catch (e) {
+        if (__DEV__) console.warn('[sqlite] failed to run date normalization', e);
       }
     } catch (e) {
-      // ignore individual delete failures
+      if (__DEV__) console.warn('[sqlite] ensureLocalSchemaUpgrades error', e);
     }
-  }
-};
+  })().finally(() => {
+    schemaUpgradePromise = null;
+  });
 
-export default { open, close, deleteDbFile };
+  return schemaUpgradePromise;
+}
+
+let schemaUpgradePromise: Promise<void> | null = null;
+
+/**
+ * Compatibility wrapper: emulate the old `executeSqlAsync` return shape
+ * used across the codebase: Promise<[tx, result]> where `result.rows`
+ * provides `length` and `item(i)` access. Prefer `runAsync`/`getAllAsync`
+ * under the hood for modern drivers.
+ */
+export async function executeSqlAsync(sql: string, params: any[] = []) {
+  const sqlTrim = sql.trim().toUpperCase();
+  // Heuristic: use SELECT detection for queries returning rows
+  const isSelect = sqlTrim.startsWith('SELECT');
+
+  if (isSelect) {
+    let rows = await getAllAsync(sql, params);
+    if (!rows) {
+      if (typeof __DEV__ !== 'undefined' && __DEV__)
+        console.warn('[sqlite] executeSqlAsync: getAllAsync returned null for', sql);
+      rows = [];
+    }
+    const result = {
+      rows: {
+        length: rows.length,
+        item: (i: number) => rows[i],
+        _array: rows,
+      },
+      rowsAffected: 0,
+      insertId: null,
+    };
+    return [null, result] as const;
+  }
+
+  // Non-select — use runAsync and map to legacy result shape
+  const runRes = await runAsync(sql, params);
+  const result = {
+    rows: {
+      length: 0,
+      item: (_: number) => null,
+      _array: [],
+    },
+    rowsAffected: runRes.changes ?? 0,
+    insertId: runRes.lastInsertRowId ?? null,
+  };
+  return [null, result] as const;
+}
+
+export default sqliteClient;

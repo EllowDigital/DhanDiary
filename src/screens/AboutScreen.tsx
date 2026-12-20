@@ -22,28 +22,41 @@ import { Button, Text } from '@rneui/themed';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Updates from 'expo-updates';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
+import { useInternetStatus } from '../hooks/useInternetStatus';
+import { useNeonStatus, describeNeonHealth } from '../hooks/useNeonStatus';
+import { colors } from '../utils/design';
+import { useToast } from '../context/ToastContext';
 
-// --- PLACEHOLDERS (Replace with your actual imports) ---
+// --- PLACEHOLDERS ---
 import ScreenHeader from '../components/ScreenHeader';
-import getLatestShareLink from '../utils/shareLink';
-const pkg = require('../../package.json');
 
-// --- THEME CONFIGURATION ---
+// --- MOCK UTILS (Replace with actual imports if available) ---
+const getLatestShareLink = async () => 'https://www.ellowdigital.space';
+
+// Safe package import
+let pkg: { version: string } = { version: '1.0.0' };
+try {
+  pkg = require('../../package.json');
+} catch (e) {
+  console.warn('Failed to load package.json', e);
+}
+
+// --- THEME ---
 const theme = {
-  background: '#F8F9FA',
-  surface: '#FFFFFF',
-  primary: '#2563EB',
-  primarySoft: '#EFF6FF',
-  text: '#1E293B',
-  textSecondary: '#64748B',
-  accentGreen: '#10B981',
-  accentRed: '#EF4444',
+  background: colors.background,
+  surface: colors.card,
+  primary: colors.primary,
+  primarySoft: colors.primarySoft,
+  text: colors.text,
+  textSecondary: colors.muted,
+  accentGreen: colors.accentGreen,
+  accentRed: colors.accentRed,
   heroBg: '#0F172A',
-  border: '#E2E8F0', // Slightly darker border for the grid
+  border: colors.border,
 };
 
 // --- CONSTANTS ---
-const ELLOW_URL = 'https://ellowdigital.netlify.app';
+const ELLOW_URL = 'https://www.ellowdigital.space';
 const BRAND_NAME = 'EllowDigital';
 const BUILD_TYPE =
   Constants.expoConfig?.extra?.BUILD_TYPE || (pkg.version.includes('beta') ? 'Beta' : 'Release');
@@ -52,10 +65,11 @@ const AboutScreen: React.FC = () => {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isExpoGo = Constants.appOwnership === 'expo';
+  const { showToast, showActionToast } = useToast();
 
   // --- ANIMATIONS ---
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(30)).current;
+  const slideAnim = useRef(new Animated.Value(20)).current;
 
   useEffect(() => {
     Animated.parallel([
@@ -65,19 +79,18 @@ const AboutScreen: React.FC = () => {
         useNativeDriver: true,
         easing: Easing.out(Easing.cubic),
       }),
-      Animated.timing(slideAnim, {
+      Animated.spring(slideAnim, {
         toValue: 0,
-        duration: 600,
+        friction: 8,
+        tension: 40,
         useNativeDriver: true,
-        easing: Easing.out(Easing.cubic),
       }),
     ]).start();
-  }, []);
+  }, [fadeAnim, slideAnim]);
 
   // --- STATE ---
   const [checking, setChecking] = useState(false);
   const [updateAvailable, setUpdateAvailable] = useState(false);
-  const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [failureCount, setFailureCount] = useState(0);
 
   useEffect(() => {
@@ -86,27 +99,7 @@ const AboutScreen: React.FC = () => {
     });
   }, []);
 
-  // --- UPDATE LOGIC (Original) ---
-  const checkForUpdates = useCallback(async () => {
-    if (isExpoGo) return Alert.alert('Expo Go', 'OTA updates are not supported in Expo Go.');
-
-    setChecking(true);
-    try {
-      const result = await Updates.checkForUpdateAsync();
-      if (result.isAvailable) {
-        setUpdateAvailable(true);
-        setShowUpdateModal(true);
-      } else {
-        setUpdateAvailable(false);
-        Alert.alert('Up to Date', 'You are running the latest version.');
-      }
-    } catch (err: any) {
-      Alert.alert('Check Failed', err.message);
-    } finally {
-      setChecking(false);
-    }
-  }, [isExpoGo]);
-
+  // --- UPDATE LOGIC ---
   const applyUpdate = useCallback(async () => {
     if (isExpoGo) return;
     setChecking(true);
@@ -114,52 +107,84 @@ const AboutScreen: React.FC = () => {
       await Updates.fetchUpdateAsync();
       await Updates.reloadAsync();
     } catch (err: any) {
-      Alert.alert('Update Failed', err.message);
+      showToast(err?.message || 'Update failed. Please try again.', 'error');
       const newCount = failureCount + 1;
       setFailureCount(newCount);
       AsyncStorage.setItem('UPDATE_FAIL_COUNT', String(newCount));
     } finally {
       setChecking(false);
-      setShowUpdateModal(false);
     }
-  }, [failureCount, isExpoGo]);
+  }, [failureCount, isExpoGo, showToast]);
+
+  const checkForUpdates = useCallback(async () => {
+    if (isExpoGo) {
+      showToast('Over-the-air updates are disabled in Expo Go.', 'error');
+      return;
+    }
+
+    setChecking(true);
+    try {
+      const result = await Updates.checkForUpdateAsync();
+      if (result.isAvailable) {
+        setUpdateAvailable(true);
+        showActionToast('Update available.', 'Install', () => {
+          applyUpdate();
+        });
+      } else {
+        setUpdateAvailable(false);
+        showToast("You're up to date.", 'success');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to check for updates.', 'error');
+    } finally {
+      setChecking(false);
+    }
+  }, [applyUpdate, isExpoGo, showActionToast, showToast]);
 
   const clearRetryState = async () => {
     await AsyncStorage.removeItem('UPDATE_FAIL_COUNT');
     setFailureCount(0);
+    showToast('Update retry count cleared.', 'success');
   };
 
-  // --- INFO DATA ---
+  // --- ACTIONS ---
+  // In development/Expo Go, updateId might be null
   const updateId = Updates.updateId || 'Embedded';
-  const shortId = updateId === 'Embedded' ? updateId : updateId.substring(0, 6);
+  const shortId = updateId === 'Embedded' ? updateId : updateId.substring(0, 8);
 
   const copyUpdateId = () => {
     Clipboard.setString(updateId);
-    Alert.alert('Copied', 'Update ID copied to clipboard');
+    Alert.alert('Copied', 'Build ID copied to clipboard');
   };
 
   const handleShare = async () => {
-    const link = await getLatestShareLink().catch(() => ELLOW_URL);
-    Share.share({
-      title: 'DhanDiary',
-      message: `Manage your finances smartly with DhanDiary! Download: ${link}`,
-    });
+    try {
+      const link = await getLatestShareLink().catch(() => ELLOW_URL);
+      Share.share({
+        title: 'DhanDiary',
+        message: `Track your expenses smartly with DhanDiary! Download here: ${link}`,
+      });
+    } catch (e) {
+      // ignore share dismissal
+    }
   };
 
   const infoGrid = useMemo(
     () => [
-      { label: 'Version', value: pkg.version, icon: 'tag' },
-      { label: 'Channel', value: BUILD_TYPE, icon: 'layers' },
+      { label: 'Version', value: `v${pkg.version}`, icon: 'tag' as const },
+      { label: 'Channel', value: BUILD_TYPE, icon: 'layers' as const },
       {
-        label: 'Env',
-        value: process.env.NODE_ENV === 'production' ? 'Prod' : 'Dev',
-        icon: 'code',
+        label: 'Environment',
+        value: __DEV__ ? 'Development' : 'Production',
+        icon: 'code' as const,
+        isBadge: true,
       },
       {
         label: 'Build ID',
         value: shortId,
-        icon: 'fingerprint',
+        icon: 'fingerprint' as const,
         onPress: copyUpdateId,
+        actionIcon: 'content-copy' as const,
       },
     ],
     [shortId]
@@ -167,11 +192,14 @@ const AboutScreen: React.FC = () => {
 
   return (
     <View style={styles.mainContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent={true} />
+      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
 
-      {/* HEADER */}
       <View
-        style={{ paddingTop: insets.top, paddingHorizontal: 20, backgroundColor: theme.background }}
+        style={{
+          paddingTop: insets.top,
+          paddingHorizontal: 20,
+          backgroundColor: theme.background,
+        }}
       >
         <ScreenHeader
           title="About"
@@ -183,26 +211,26 @@ const AboutScreen: React.FC = () => {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        overScrollMode="never"
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 80 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
       >
         <Animated.View style={{ opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}>
-          {/* 1. HERO CARD (Original Design) */}
+          {/* 1. HERO CARD */}
           <View style={styles.heroCard}>
             <View style={styles.heroContent}>
-              <Image
-                source={require('../../assets/splash-icon.png')}
-                style={styles.heroIcon}
-                resizeMode="contain"
-              />
+              <View style={styles.heroIconContainer}>
+                {/* Ensure asset exists or use placeholder logic */}
+                <Image
+                  source={require('../../assets/splash-icon.png')}
+                  style={styles.heroIcon}
+                  resizeMode="contain"
+                />
+              </View>
               <View style={styles.heroText}>
                 <Text style={styles.heroTitle}>DhanDiary</Text>
-                <Text style={styles.heroSubtitle}>Smart Personal Finance</Text>
+                <Text style={styles.heroSubtitle}>Smart Finance Tracker</Text>
 
-                <View style={styles.activePill}>
-                  <View style={styles.activeDot} />
-                  <Text style={styles.activeText}>System Operational</Text>
-                </View>
+                {/* System status: depends on internet + Neon health */}
+                <SystemStatus />
               </View>
             </View>
 
@@ -210,16 +238,16 @@ const AboutScreen: React.FC = () => {
 
             <View style={styles.heroFooter}>
               <Text style={styles.heroFooterText}>
-                Crafted by <Text style={styles.heroBrand}>{BRAND_NAME}</Text>
+                Designed by <Text style={styles.heroBrand}>{BRAND_NAME}</Text>
               </Text>
               <TouchableOpacity style={styles.visitBtn} onPress={() => Linking.openURL(ELLOW_URL)}>
                 <Text style={styles.visitText}>Visit Website</Text>
-                <MaterialIcon name="arrow-forward" size={14} color="rgba(255,255,255,0.9)" />
+                <MaterialIcon name="arrow-forward" size={14} color="#fff" />
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* 2. SYSTEM INFO (NEW COMPACT / MINIMAL DESIGN) */}
+          {/* 2. SYSTEM INFO GRID */}
           <Text style={styles.sectionHeader}>System Information</Text>
           <View style={styles.denseGrid}>
             <View style={styles.gridRow}>
@@ -233,9 +261,8 @@ const AboutScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* 3. UPDATES & ACTIONS (Original Design) */}
-          <Text style={styles.sectionHeader}>Updates & Support</Text>
-
+          {/* 3. UPDATE CENTER */}
+          <Text style={styles.sectionHeader}>Update Center</Text>
           <View style={styles.actionCard}>
             <View style={styles.actionRow}>
               <View
@@ -257,9 +284,7 @@ const AboutScreen: React.FC = () => {
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardTitle}>App Version</Text>
                 <Text style={styles.cardDesc}>
-                  {updateAvailable
-                    ? 'New version available for install.'
-                    : 'You are on the latest version.'}
+                  {updateAvailable ? 'New features available.' : 'You are up to date.'}
                 </Text>
               </View>
             </View>
@@ -292,7 +317,7 @@ const AboutScreen: React.FC = () => {
             )}
           </View>
 
-          {/* Support Buttons Row (Original Design) */}
+          {/* 4. SUPPORT LINKS */}
           <View style={styles.buttonRow}>
             <TouchableOpacity style={styles.halfBtn} onPress={handleShare}>
               <MaterialIcon name="share" size={20} color={theme.primary} />
@@ -301,62 +326,33 @@ const AboutScreen: React.FC = () => {
 
             <TouchableOpacity
               style={styles.halfBtn}
-              onPress={() => Linking.openURL('mailto:support@ellow.digitial')}
+              onPress={() => Linking.openURL('mailto:support@dhandiary.com')}
             >
               <MaterialIcon name="mail-outline" size={20} color={theme.primary} />
               <Text style={styles.halfBtnText}>Contact Us</Text>
             </TouchableOpacity>
           </View>
 
-          {/* FOOTER */}
           <Text style={styles.copyright}>
-            © {new Date().getFullYear()} {BRAND_NAME}
+            © {new Date().getFullYear()} {BRAND_NAME}. All rights reserved.
           </Text>
         </Animated.View>
       </ScrollView>
-
-      {/* UPDATE MODAL */}
-      <Modal
-        visible={showUpdateModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowUpdateModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={[styles.modalIcon, { backgroundColor: 'rgba(16, 185, 129, 0.15)' }]}>
-              <MaterialIcon name="arrow-downward" size={32} color={theme.accentGreen} />
-            </View>
-            <Text style={styles.modalTitle}>Update Ready</Text>
-            <Text style={styles.modalText}>
-              A new version of DhanDiary is ready to install. This will only take a moment.
-            </Text>
-
-            <Button
-              title="Install Update"
-              onPress={applyUpdate}
-              buttonStyle={{
-                backgroundColor: theme.accentGreen,
-                borderRadius: 12,
-                paddingVertical: 12,
-              }}
-              containerStyle={{ width: '100%', marginBottom: 10 }}
-            />
-            <Button
-              title="Not Now"
-              type="clear"
-              onPress={() => setShowUpdateModal(false)}
-              titleStyle={{ color: theme.textSecondary }}
-            />
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 };
 
-// --- SUB-COMPONENT FOR THE NEW SYSTEM INFO GRID ---
-const GridItem = ({ item, borderRight }: { item: any; borderRight?: boolean }) => (
+// --- GRID ITEM COMPONENT ---
+interface GridItemProps {
+  label: string;
+  value: string;
+  icon?: any;
+  isBadge?: boolean;
+  onPress?: () => void;
+  actionIcon?: any;
+}
+
+const GridItem = ({ item, borderRight }: { item: GridItemProps; borderRight?: boolean }) => (
   <TouchableOpacity
     style={[
       styles.gridItem,
@@ -367,75 +363,133 @@ const GridItem = ({ item, borderRight }: { item: any; borderRight?: boolean }) =
     disabled={!item.onPress}
   >
     <Text style={styles.gridLabel}>{item.label}</Text>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      <Text style={styles.gridValue}>{item.value}</Text>
-      {item.icon && <MaterialIcon name={item.icon} size={12} color={theme.textSecondary} />}
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      {item.isBadge ? (
+        <View
+          style={[
+            styles.badge,
+            {
+              backgroundColor:
+                item.value === 'Production'
+                  ? 'rgba(16, 185, 129, 0.15)'
+                  : 'rgba(37, 99, 235, 0.15)',
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.badgeText,
+              { color: item.value === 'Production' ? theme.accentGreen : theme.primary },
+            ]}
+          >
+            {item.value}
+          </Text>
+        </View>
+      ) : (
+        <Text style={styles.gridValue}>{item.value}</Text>
+      )}
+      {item.actionIcon && <MaterialIcon name={item.actionIcon} size={14} color={theme.primary} />}
     </View>
   </TouchableOpacity>
 );
 
 export default AboutScreen;
 
-/* --- STYLES --- */
+/* ------------------------- System Status Component ------------------------- */
+const SystemStatus: React.FC = () => {
+  const isOnline = useInternetStatus();
+  const health = useNeonStatus(5000);
+  const desc = describeNeonHealth(health);
+
+  // Decide visual state
+  let dotColor = '#10B981';
+  let label = 'System Operational';
+  let tone: 'positive' | 'warning' | 'neutral' = 'positive';
+
+  if (!isOnline) {
+    label = 'You are offline';
+    dotColor = '#EF4444';
+    tone = 'warning';
+  } else {
+    // Online — inspect neon health
+    if (desc.tone === 'positive') {
+      label = 'System Operational';
+      dotColor = '#10B981';
+      tone = 'positive';
+      // append latency if available
+      if (desc.label && desc.label !== 'Cloud good') label = `Operational · ${desc.label}`;
+    } else if (desc.tone === 'warning') {
+      label = desc.label || 'Reconnecting…';
+      dotColor = '#F59E0B';
+      tone = 'warning';
+    } else {
+      label = desc.label || 'Checking link…';
+      dotColor = '#94A3B8';
+      tone = 'neutral';
+    }
+  }
+
+  return (
+    <View
+      style={[
+        styles.activePill,
+        tone === 'positive'
+          ? styles.pillPositive
+          : tone === 'warning'
+            ? styles.pillWarning
+            : styles.pillNeutral,
+      ]}
+    >
+      <View style={[styles.activeDot, { backgroundColor: dotColor }]} />
+      <Text
+        style={[
+          styles.activeText,
+          tone === 'positive'
+            ? { color: '#065F46' }
+            : tone === 'warning'
+              ? { color: '#92400E' }
+              : { color: '#475569' },
+        ]}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+};
+
+// --- STYLES ---
 const styles = StyleSheet.create({
-  mainContainer: {
-    flex: 1,
-    backgroundColor: theme.background,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    flexGrow: 1,
-  },
+  mainContainer: { flex: 1, backgroundColor: theme.background },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 10, flexGrow: 1 },
   sectionHeader: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
     color: theme.textSecondary,
-    marginBottom: 12,
-    marginTop: 8,
+    marginBottom: 10,
+    marginTop: 24,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
+    marginLeft: 4,
   },
 
-  /* HERO CARD (Original) */
+  /* HERO CARD */
   heroCard: {
     backgroundColor: theme.heroBg,
     borderRadius: 24,
     padding: 24,
-    marginBottom: 24,
+    marginBottom: 12,
     shadowColor: theme.primary,
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.25,
     shadowRadius: 16,
-    elevation: 8,
+    elevation: 10,
   },
-  heroContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  heroIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.1)',
-  },
-  heroText: {
-    marginLeft: 16,
-    flex: 1,
-    justifyContent: 'center',
-  },
-  heroTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#fff',
-    letterSpacing: -0.5,
-  },
-  heroSubtitle: {
-    fontSize: 13,
-    color: 'rgba(255,255,255,0.6)',
-    marginTop: 2,
-  },
+  heroContent: { flexDirection: 'row', alignItems: 'center' },
+  heroIconContainer: { padding: 4, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 20 },
+  heroIcon: { width: 56, height: 56 },
+  heroText: { marginLeft: 16, flex: 1, justifyContent: 'center' },
+  heroTitle: { fontSize: 24, fontWeight: '800', color: '#fff', letterSpacing: -0.5 },
+  heroSubtitle: { fontSize: 13, color: 'rgba(255,255,255,0.7)', marginTop: 2 },
   activePill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -443,8 +497,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 20,
-    marginTop: 8,
+    marginTop: 10,
     alignSelf: 'flex-start',
+  },
+  pillPositive: {
+    backgroundColor: 'rgba(16,185,129,0.08)',
+  },
+  pillWarning: {
+    backgroundColor: 'rgba(245,158,11,0.08)',
+  },
+  pillNeutral: {
+    backgroundColor: 'rgba(148,163,184,0.06)',
   },
   activeDot: {
     width: 6,
@@ -453,31 +516,11 @@ const styles = StyleSheet.create({
     backgroundColor: theme.accentGreen,
     marginRight: 6,
   },
-  activeText: {
-    color: theme.accentGreen,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  heroDivider: {
-    height: 1,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    marginVertical: 16,
-  },
-  heroFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  heroFooterText: {
-    color: 'rgba(255,255,255,0.5)',
-    fontSize: 12,
-  },
-  heroBrand: {
-    color: '#fff',
-    fontWeight: '700',
-  },
+  activeText: { color: theme.accentGreen, fontSize: 11, fontWeight: '700' },
+  heroDivider: { height: 1, backgroundColor: 'rgba(255,255,255,0.1)', marginVertical: 20 },
+  heroFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  heroFooterText: { color: 'rgba(255,255,255,0.5)', fontSize: 12 },
+  heroBrand: { color: '#fff', fontWeight: '700' },
   visitBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -485,60 +528,42 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 100,
+    gap: 4,
   },
-  visitText: {
-    color: '#fff',
-    fontSize: 12,
-    fontWeight: '600',
-    marginRight: 4,
-  },
+  visitText: { color: '#fff', fontSize: 12, fontWeight: '600' },
 
-  /* NEW COMPACT GRID STYLES */
+  /* GRID */
   denseGrid: {
     backgroundColor: theme.surface,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: theme.border,
     overflow: 'hidden',
-    marginBottom: 24,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 8,
     elevation: 2,
   },
-  gridRow: {
-    flexDirection: 'row',
-  },
-  gridDivider: {
-    height: 1,
-    backgroundColor: theme.border,
-    width: '100%',
-  },
-  gridItem: {
-    flex: 1,
-    padding: 16,
-    alignItems: 'flex-start',
-  },
+  gridRow: { flexDirection: 'row' },
+  gridDivider: { height: 1, backgroundColor: theme.border, width: '100%' },
+  gridItem: { flex: 1, padding: 16, alignItems: 'flex-start' },
   gridLabel: {
     fontSize: 11,
     color: theme.textSecondary,
     fontWeight: '700',
     textTransform: 'uppercase',
-    marginBottom: 4,
+    marginBottom: 6,
   },
-  gridValue: {
-    fontSize: 14,
-    color: theme.text,
-    fontWeight: '700',
-  },
+  gridValue: { fontSize: 14, color: theme.text, fontWeight: '700' },
+  badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
+  badgeText: { fontSize: 12, fontWeight: '700' },
 
-  /* ACTIONS & UPDATES (Original) */
+  /* ACTIONS */
   actionCard: {
     backgroundColor: theme.surface,
     borderRadius: 20,
     padding: 20,
-    marginBottom: 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -547,11 +572,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.border,
   },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 16,
-    marginBottom: 16,
-  },
+  actionRow: { flexDirection: 'row', gap: 16, marginBottom: 16 },
   iconBoxLarge: {
     width: 48,
     height: 48,
@@ -559,22 +580,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: theme.text,
-    marginBottom: 4,
-  },
-  cardDesc: {
-    fontSize: 13,
-    color: theme.textSecondary,
-    lineHeight: 18,
-  },
-  mainBtn: {
-    backgroundColor: theme.primary,
-    borderRadius: 14,
-    paddingVertical: 12,
-  },
+  cardTitle: { fontSize: 16, fontWeight: '700', color: theme.text, marginBottom: 4 },
+  cardDesc: { fontSize: 13, color: theme.textSecondary, lineHeight: 18 },
+  mainBtn: { backgroundColor: theme.primary, borderRadius: 14, paddingVertical: 12 },
   errorRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -582,18 +590,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
     gap: 6,
   },
-  errorText: {
-    fontSize: 12,
-    color: theme.accentRed,
-    fontWeight: '500',
-  },
+  errorText: { fontSize: 12, color: theme.accentRed, fontWeight: '500' },
 
-  /* SUPPORT BUTTONS (Original) */
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 30,
-  },
+  /* BUTTONS */
+  buttonRow: { flexDirection: 'row', gap: 12, marginTop: 24, marginBottom: 30 },
   halfBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -606,11 +606,7 @@ const styles = StyleSheet.create({
     borderColor: theme.border,
     gap: 8,
   },
-  halfBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: theme.text,
-  },
+  halfBtnText: { fontSize: 14, fontWeight: '600', color: theme.text },
   copyright: {
     textAlign: 'center',
     fontSize: 12,
@@ -641,12 +637,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 16,
   },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: theme.text,
-    marginBottom: 8,
-  },
+  modalTitle: { fontSize: 20, fontWeight: '800', color: theme.text, marginBottom: 8 },
   modalText: {
     textAlign: 'center',
     color: theme.textSecondary,

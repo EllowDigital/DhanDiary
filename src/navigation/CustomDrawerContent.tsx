@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -6,38 +6,45 @@ import {
   TouchableOpacity,
   Animated,
   Easing,
-  Image,
   Platform,
-  useWindowDimensions,
+  ViewStyle,
 } from 'react-native';
 import { DrawerContentScrollView, DrawerContentComponentProps } from '@react-navigation/drawer';
 import { Text } from '@rneui/themed';
-import { CommonActions } from '@react-navigation/native';
-import MaterialIcon from '@expo/vector-icons/MaterialIcons';
+import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import MaterialIcon from '@expo/vector-icons/MaterialIcons';
+import Constants from 'expo-constants'; // Standard way to access version
 
-// Logic & Utils
-import { logoutUser } from '../services/firebaseAuth';
-import { colors, spacing, shadows } from '../utils/design';
-import appConfig from '../../app.json';
-const pkg = require('../../package.json');
+// --- CUSTOM IMPORTS ---
+// Ensure these paths are correct in your project
+import { colors } from '../utils/design';
+import UserAvatar from '../components/UserAvatar';
+import { logout } from '../services/auth';
+import { resetRoot } from '../utils/rootNavigation';
+import { getSession } from '../db/session';
+import { subscribeSession } from '../utils/sessionEvents';
 
-// Assets
-const brandIcon = require('../../assets/splash-icon.png');
+// --- CONSTANTS ---
+const ACTIVE_COLOR = (colors as any).primary || '#2563EB';
+const INACTIVE_COLOR = '#64748B';
+const BACKGROUND_COLOR = (colors as any).background || '#F8FAFC';
+const DANGER_COLOR = (colors as any).danger || '#EF4444';
+const TEXT_SUB_COLOR = INACTIVE_COLOR;
 
+// --- DRAWER COMPONENT ---
 const CustomDrawerContent = (props: DrawerContentComponentProps) => {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
+  const { signOut } = useAuth();
+  const { user } = useUser();
+  const [fallbackSession, setFallbackSession] = useState<any>(null);
 
-  // --- ANIMATIONS ---
+  // Animation Refs
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(20)).current;
-  // Create animations for up to 10 menu items
-  const listAnims = useRef([...Array(10)].map(() => new Animated.Value(0))).current;
+  const slideAnim = useRef(new Animated.Value(30)).current;
 
+  // Entrance Animation
   useEffect(() => {
-    // 1. Header Entrance
     Animated.parallel([
       Animated.timing(fadeAnim, {
         toValue: 1,
@@ -45,42 +52,80 @@ const CustomDrawerContent = (props: DrawerContentComponentProps) => {
         useNativeDriver: true,
         easing: Easing.out(Easing.cubic),
       }),
-      Animated.timing(slideAnim, {
+      Animated.spring(slideAnim, {
         toValue: 0,
-        duration: 600,
         useNativeDriver: true,
-        easing: Easing.out(Easing.cubic),
+        damping: 15,
+        stiffness: 90,
       }),
     ]).start();
+    let mounted = true;
+    // Load persisted fallback session (used when Clerk user isn't available, e.g., offline)
+    const load = async () => {
+      try {
+        const s = await getSession();
+        if (mounted) setFallbackSession(s);
+      } catch (e) {
+        // ignore
+      }
+    };
+    load();
 
-    // 2. Staggered Menu List
-    const staggerAnimations = listAnims.map((anim) =>
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 400,
-        useNativeDriver: true,
-        easing: Easing.out(Easing.back(1.5)), // Slight bounce effect
-      })
-    );
-    Animated.stagger(50, staggerAnimations).start();
+    // Subscribe to session changes so UI updates when login/logout/saveSession runs
+    const unsub = subscribeSession((s) => {
+      if (mounted) setFallbackSession(s);
+    });
+
+    return () => {
+      mounted = false;
+      try {
+        unsub();
+      } catch (e) {}
+    };
   }, []);
 
-  const versionLabel = useMemo(() => {
-    const build = appConfig.expo.android?.versionCode ?? appConfig.expo.ios?.buildNumber;
-    return build ? `v${pkg.version} (${build})` : `v${pkg.version}`;
-  }, []);
+  // Sync banner is a floating overlay now; drawer layout never needs adjusting.
+
+  const getDeepestActiveRouteName = (route: any): string => {
+    try {
+      let current = route;
+      while (current?.state && typeof current.state.index === 'number') {
+        const next = current.state.routes?.[current.state.index];
+        if (!next) break;
+        current = next;
+      }
+      return current?.name || route?.name || '';
+    } catch (e) {
+      return route?.name || '';
+    }
+  };
+
+  const drawerFocusedRoute = props.state.routes[props.state.index];
+  const nestedFocusedRouteName = getDeepestActiveRouteName(drawerFocusedRoute);
+
+  const closeDrawerSafely = () => {
+    try {
+      (props.navigation as any).closeDrawer?.();
+    } catch (e) {
+      // ignore
+    }
+  };
+
+  const goToDashboardTab = (screen: 'Home' | 'History') => {
+    closeDrawerSafely();
+    // DrawerContentComponentProps is typed with ParamListBase here, which makes
+    // `navigate` route params resolve to `never`. Use a narrow runtime-safe cast.
+    (props.navigation as any).navigate('Dashboard', { screen });
+  };
 
   const handleNavigate = (routeName: string) => {
-    if (routeName === 'HomeTabs') {
-      props.navigation.dispatch(
-        CommonActions.navigate({
-          name: 'HomeTabs',
-          params: { screen: 'Dashboard' },
-        })
-      );
-    } else {
-      props.navigation.navigate(routeName);
+    if (routeName === 'Dashboard') {
+      goToDashboardTab('Home');
+      return;
     }
+
+    closeDrawerSafely();
+    (props.navigation as any).navigate(routeName);
   };
 
   const handleLogout = () => {
@@ -91,279 +136,410 @@ const CustomDrawerContent = (props: DrawerContentComponentProps) => {
         style: 'destructive',
         onPress: async () => {
           try {
-            await logoutUser();
-            props.navigation.closeDrawer();
-            props.navigation.reset({
-              index: 0,
-              routes: [{ name: 'Auth' }],
-            });
+            await signOut(); // Clerk
+            await logout(); // Local storage clean up
+
+            // Reset nav stack to prevent going back
+            try {
+              resetRoot({ index: 0, routes: [{ name: 'Auth' }] });
+            } catch (e) {
+              // fallback
+              props.navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
+            }
           } catch (e) {
-            console.error('Logout failed', e);
+            console.error('[Drawer] Logout failed', e);
+            Alert.alert('Error', 'Failed to sign out. Please try again.');
           }
         },
       },
     ]);
   };
 
+  // Icon Helper
+  const getIconName = (routeName: string, label?: string): string => {
+    const key = (routeName || '').toString();
+    const lookup: Record<string, string> = {
+      Dashboard: 'dashboard',
+      DashboardStack: 'dashboard',
+      Home: 'home',
+      HomeStack: 'home',
+      History: 'history',
+      Income: 'arrow-downward',
+      Expenses: 'arrow-upward',
+      Analytics: 'bar-chart',
+      Account: 'person',
+      Profile: 'person',
+      Settings: 'settings',
+      About: 'info',
+      Export: 'file-download',
+      ExportData: 'file-download',
+      PrivacyPolicy: 'shield',
+      AddEntry: 'add',
+    };
+
+    if (lookup[key]) return lookup[key];
+
+    const labelKey = (label || '').toLowerCase();
+    if (labelKey.includes('export') || labelKey.includes('backup')) return 'file-download';
+    if (labelKey.includes('history')) return 'history';
+    if (labelKey.includes('income')) return 'arrow-downward';
+    if (labelKey.includes('expense') || labelKey.includes('expenses')) return 'arrow-upward';
+    if (labelKey.includes('analytics') || labelKey.includes('stats')) return 'bar-chart';
+    if (labelKey.includes('account') || labelKey.includes('profile')) return 'person';
+    if (labelKey.includes('settings')) return 'settings';
+    if (labelKey.includes('about')) return 'info';
+
+    return 'circle';
+  };
+
+  // Safe Version Access
+  const appVersion = Constants.expoConfig?.version || '1.0.0';
+  const buildVersion =
+    Constants.expoConfig?.android?.versionCode || Constants.expoConfig?.ios?.buildNumber || '1';
+  const versionLabel = `v${appVersion} (${buildVersion})`;
+
   return (
-    <DrawerContentScrollView
-      {...props}
-      contentContainerStyle={[
-        styles.container,
-        {
-          paddingTop: insets.top + spacing(2),
-          paddingBottom: insets.bottom + spacing(4),
-        },
-      ]}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* --- PROFILE HEADER --- */}
-      <Animated.View
-        style={[styles.headerCard, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}
+    <View style={styles.container}>
+      {/* 1. SCROLLABLE CONTENT */}
+      <DrawerContentScrollView
+        {...props}
+        contentContainerStyle={{
+          paddingTop: 0, // We handle padding manually for full control
+        }}
+        showsVerticalScrollIndicator={false}
       >
-        <View style={styles.brandRow}>
-          <View style={styles.brandIconWrap}>
-            <Image source={brandIcon} style={styles.brandIcon} resizeMode="contain" />
+        <Animated.View
+          style={{
+            opacity: fadeAnim,
+            transform: [{ translateX: slideAnim }],
+            paddingTop: Platform.OS === 'ios' ? 0 : insets.top, // Handle Android StatusBar
+          }}
+        >
+          {/* USER PROFILE SECTION */}
+          <TouchableOpacity
+            style={styles.profileHeader}
+            activeOpacity={0.8}
+            onPress={() => props.navigation.navigate('Account')}
+          >
+            {/* Prefer Clerk user when available, otherwise fall back to locally persisted session */}
+            <View style={styles.avatarWrap}>
+              <UserAvatar
+                size={56}
+                name={user?.fullName || user?.firstName || fallbackSession?.name}
+                imageUrl={user?.imageUrl || fallbackSession?.imageUrl || fallbackSession?.image}
+              />
+              {(() => {
+                // Show local badge only when there is no active Clerk `user` and
+                // we have a persisted fallback session. This avoids showing both
+                // the verified badge (which belongs to a live Clerk user) and
+                // the local badge at the same time.
+                const usingLocal = Boolean(fallbackSession && !user);
+                if (!usingLocal) return null;
+                return (
+                  <View style={styles.localBadge}>
+                    <MaterialIcon name="cloud-off" size={12} color="#B91C1C" />
+                  </View>
+                );
+              })()}
+            </View>
+            <View style={styles.profileInfo}>
+              <Text style={styles.profileName} numberOfLines={1}>
+                {user?.fullName || user?.firstName || fallbackSession?.name || 'Guest User'}
+              </Text>
+              <Text style={styles.profileEmail} numberOfLines={1}>
+                {user?.primaryEmailAddress?.emailAddress ||
+                  fallbackSession?.email ||
+                  'Sign in to sync'}
+              </Text>
+            </View>
+            <MaterialIcon name="chevron-right" size={24} color={colors.border || '#CBD5E1'} />
+          </TouchableOpacity>
+
+          <View style={styles.divider} />
+
+          {/* NAVIGATION MENU */}
+          <View style={styles.menuSection}>
+            <Text style={styles.sectionTitle}>MENU</Text>
+            {/* Home tab */}
+            {(() => {
+              const focused =
+                drawerFocusedRoute.name === 'Dashboard' &&
+                (nestedFocusedRouteName === 'Home' || !nestedFocusedRouteName);
+              const iconName = getIconName('Home', 'Home');
+              return (
+                <TouchableOpacity
+                  key="__drawer_home"
+                  onPress={() => goToDashboardTab('Home')}
+                  style={[styles.menuItem, focused && styles.menuItemActive]}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: focused }}
+                >
+                  <View style={styles.iconWrapper}>
+                    <View
+                      style={[
+                        styles.iconCircle,
+                        focused
+                          ? { backgroundColor: ACTIVE_COLOR }
+                          : { backgroundColor: '#E6EEF8' },
+                      ]}
+                    >
+                      <MaterialIcon
+                        name={iconName as any}
+                        size={18}
+                        color={focused ? '#fff' : INACTIVE_COLOR}
+                      />
+                    </View>
+                  </View>
+                  <Text style={[styles.menuText, focused && styles.menuTextActive]}>Home</Text>
+                  {focused && <View style={styles.activeIndicator} />}
+                </TouchableOpacity>
+              );
+            })()}
+
+            {/* History tab */}
+            {(() => {
+              const focused =
+                drawerFocusedRoute.name === 'Dashboard' && nestedFocusedRouteName === 'History';
+              const iconName = getIconName('History', 'History');
+              return (
+                <TouchableOpacity
+                  key="__drawer_history"
+                  onPress={() => goToDashboardTab('History')}
+                  style={[styles.menuItem, focused && styles.menuItemActive]}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: focused }}
+                >
+                  <View style={styles.iconWrapper}>
+                    <View
+                      style={[
+                        styles.iconCircle,
+                        focused
+                          ? { backgroundColor: ACTIVE_COLOR }
+                          : { backgroundColor: '#E6EEF8' },
+                      ]}
+                    >
+                      <MaterialIcon
+                        name={iconName as any}
+                        size={18}
+                        color={focused ? '#fff' : INACTIVE_COLOR}
+                      />
+                    </View>
+                  </View>
+                  <Text style={[styles.menuText, focused && styles.menuTextActive]}>
+                    History Log
+                  </Text>
+                  {focused && <View style={styles.activeIndicator} />}
+                </TouchableOpacity>
+              );
+            })()}
+
+            {/* All other drawer routes */}
+            {props.state.routes.map((route, index) => {
+              if (route.name === 'Dashboard' || route.name === 'History') return null;
+
+              const isDrawerFocused = props.state.index === index;
+              const focused = isDrawerFocused;
+              const { options } = props.descriptors[route.key];
+
+              // Filter hidden routes
+              const isHidden = (options.drawerItemStyle as ViewStyle)?.display === 'none';
+              if (isHidden) return null;
+
+              const label = options.title !== undefined ? options.title : route.name;
+              const iconName = getIconName(route.name, String(label));
+
+              return (
+                <TouchableOpacity
+                  key={route.key}
+                  onPress={() => handleNavigate(route.name)}
+                  style={[styles.menuItem, focused && styles.menuItemActive]}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: focused }}
+                >
+                  <View style={styles.iconWrapper}>
+                    <View
+                      style={[
+                        styles.iconCircle,
+                        focused
+                          ? { backgroundColor: ACTIVE_COLOR }
+                          : { backgroundColor: '#E6EEF8' },
+                      ]}
+                    >
+                      <MaterialIcon
+                        name={iconName as any}
+                        size={18}
+                        color={focused ? '#fff' : INACTIVE_COLOR}
+                      />
+                    </View>
+                  </View>
+                  <Text style={[styles.menuText, focused && styles.menuTextActive]}>{label}</Text>
+                  {focused && <View style={styles.activeIndicator} />}
+                </TouchableOpacity>
+              );
+            })}
           </View>
-          <View style={styles.brandTextCol}>
-            <Text style={styles.brandTitle}>DhanDiary</Text>
-            <Text style={styles.brandSubtitle}>Smart Finance</Text>
+        </Animated.View>
+      </DrawerContentScrollView>
+
+      {/* 2. STICKY FOOTER */}
+      <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
+        <TouchableOpacity style={styles.footerItem} onPress={handleLogout} activeOpacity={0.7}>
+          <View style={styles.iconWrapper}>
+            <MaterialIcon name="logout" size={22} color={DANGER_COLOR} />
           </View>
-        </View>
-      </Animated.View>
-
-      {/* --- NAVIGATION MENU --- */}
-      <View style={styles.menuContainer}>
-        <Text style={styles.sectionLabel}>Menu</Text>
-
-        {props.state.routes.map((route, index) => {
-          const focused = props.state.index === index;
-          const { options } = props.descriptors[route.key];
-
-          // Hide hidden items
-          const flattenedStyle = options.drawerItemStyle
-            ? StyleSheet.flatten(options.drawerItemStyle)
-            : undefined;
-          if (flattenedStyle?.display === 'none') return null;
-
-          const label =
-            options.drawerLabel !== undefined
-              ? options.drawerLabel
-              : options.title !== undefined
-                ? options.title
-                : route.name;
-
-          // Animation values for this item
-          const itemAnim = listAnims[index] || new Animated.Value(1);
-          const itemTranslate = itemAnim.interpolate({
-            inputRange: [0, 1],
-            outputRange: [15, 0],
-          });
-
-          return (
-            <Animated.View
-              key={route.key}
-              style={{ opacity: itemAnim, transform: [{ translateX: itemTranslate }] }}
-            >
-              <TouchableOpacity
-                onPress={() => handleNavigate(route.name)}
-                style={[styles.menuItem, focused && styles.menuItemActive]}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.iconBox, focused && styles.iconBoxActive]}>
-                  {options.drawerIcon ? (
-                    options.drawerIcon({
-                      focused,
-                      color: focused ? colors.primary : colors.muted,
-                      size: 22,
-                    })
-                  ) : (
-                    <MaterialIcon
-                      name="circle"
-                      size={8}
-                      color={focused ? colors.primary : colors.muted}
-                    />
-                  )}
-                </View>
-
-                <Text style={[styles.menuLabel, focused && styles.menuLabelActive]}>
-                  {label as string}
-                </Text>
-
-                {focused && <View style={styles.activeIndicator} />}
-              </TouchableOpacity>
-            </Animated.View>
-          );
-        })}
-      </View>
-
-      {/* --- FOOTER --- */}
-      <View style={styles.footer}>
-        <View style={styles.divider} />
-
-        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.7}>
-          <View style={[styles.iconBox, styles.logoutIconBox]}>
-            <MaterialIcon name="logout" size={20} color={colors.accentRed} />
-          </View>
-          <Text style={styles.logoutText}>Sign Out</Text>
+          <Text style={[styles.footerText, { color: DANGER_COLOR }]}>Sign Out</Text>
         </TouchableOpacity>
 
         <Text style={styles.versionText}>{versionLabel}</Text>
       </View>
-    </DrawerContentScrollView>
+    </View>
   );
 };
 
-export default CustomDrawerContent;
-
-/* --- STYLES --- */
+// --- STYLES ---
 const styles = StyleSheet.create({
   container: {
-    flexGrow: 1,
-    backgroundColor: colors.background,
-    paddingHorizontal: spacing(3),
+    flex: 1,
+    backgroundColor: BACKGROUND_COLOR,
   },
 
   /* HEADER */
-  headerCard: {
-    backgroundColor: colors.card,
-    borderRadius: 20,
-    padding: 16,
-    marginBottom: 24,
-    // Modern Shadow
-    shadowColor: colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-    elevation: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.02)',
-  },
-  brandRow: {
+  profileHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    paddingHorizontal: 20,
+    paddingVertical: 24,
+    marginTop: 8,
   },
-  brandIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: '#fff',
+  profileInfo: {
+    flex: 1,
+    marginLeft: 14,
+    justifyContent: 'center',
+  },
+  profileName: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.text || '#0F172A',
+    marginBottom: 2,
+    letterSpacing: 0.3,
+  },
+  profileEmail: {
+    fontSize: 12,
+    color: TEXT_SUB_COLOR,
+    fontWeight: '500',
+  },
+
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.border || '#E2E8F0',
+    width: '100%',
+    alignSelf: 'stretch',
+    marginVertical: 10,
+    opacity: 0.6,
+  },
+
+  avatarWrap: {
+    width: 56,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+
+  localBadge: {
+    position: 'absolute',
+    right: -6,
+    bottom: -6,
+    backgroundColor: '#FEF2F2',
+    borderRadius: 10,
+    padding: 4,
     borderWidth: 1,
-    borderColor: '#f1f5f9',
-    overflow: 'hidden',
-  },
-  brandIcon: {
-    width: '80%',
-    height: '80%',
-  },
-  brandTextCol: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  brandTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: colors.text,
-    letterSpacing: -0.5,
-    marginBottom: 2,
-  },
-  brandSubtitle: {
-    fontSize: 12,
-    color: colors.muted,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    borderColor: 'rgba(185,28,28,0.12)',
   },
 
   /* MENU */
-  menuContainer: {
-    flex: 1,
+  menuSection: {
+    paddingHorizontal: 12,
+    marginTop: 6,
   },
-  sectionLabel: {
+  sectionTitle: {
     fontSize: 11,
-    fontWeight: '700',
-    color: colors.muted,
+    fontWeight: '800',
+    color: '#94A3B8',
+    marginBottom: 8,
+    marginLeft: 16,
+    letterSpacing: 1.2,
     textTransform: 'uppercase',
-    marginBottom: 10,
-    marginLeft: 12,
-    letterSpacing: 1,
-    opacity: 0.6,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    marginBottom: 6,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    marginBottom: 4,
   },
   menuItemActive: {
-    backgroundColor: colors.primarySoft || '#EEF2FF',
+    backgroundColor: colors.primarySoft || 'rgba(37, 99, 235, 0.08)',
   },
-  iconBox: {
-    width: 32,
+  iconWrapper: { width: 40, alignItems: 'center', marginRight: 12 },
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
-  iconBoxActive: {
-    // Optional: Add specific active icon style
-  },
-  menuLabel: {
+  menuText: {
     fontSize: 15,
     fontWeight: '600',
-    color: colors.text,
+    color: INACTIVE_COLOR,
     flex: 1,
   },
-  menuLabelActive: {
-    color: colors.primary,
+  menuTextActive: {
+    color: ACTIVE_COLOR,
     fontWeight: '700',
   },
   activeIndicator: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.primary,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: ACTIVE_COLOR,
     marginLeft: 8,
   },
 
   /* FOOTER */
   footer: {
-    marginTop: 16,
-    paddingBottom: 10,
+    paddingHorizontal: 12,
+    backgroundColor: BACKGROUND_COLOR,
+    // Ensure footer sits above content if minimal scrolling
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border || 'rgba(0,0,0,0.08)',
+    paddingTop: 8,
   },
-  divider: {
-    height: 1,
-    backgroundColor: colors.border || '#f3f4f6',
-    marginBottom: 16,
-    marginHorizontal: 4,
-  },
-  logoutBtn: {
+  footerItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    // Optional: Red tint background on hover/press could be added
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 12,
   },
-  logoutIconBox: {
-    width: 32,
-    alignItems: 'center',
-  },
-  logoutText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.accentRed,
+  footerText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text || '#334155',
   },
   versionText: {
+    marginTop: 8,
+    fontSize: 10,
+    color: '#CBD5E1',
     textAlign: 'center',
-    fontSize: 11,
-    color: colors.muted,
-    marginTop: 16,
-    opacity: 0.4,
     fontWeight: '500',
+    letterSpacing: 0.5,
   },
 });
+
+export default CustomDrawerContent;

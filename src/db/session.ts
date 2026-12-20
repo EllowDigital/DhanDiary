@@ -1,98 +1,146 @@
-import sqlite from './sqlite';
+import AsyncStorage from '../utils/AsyncStorageWrapper';
 import { notifySessionChanged } from '../utils/sessionEvents';
 
-import migrations from './migrations';
+export type Session = {
+  id: string; // internal UUID used by app for Neon queries
+  name: string;
+  email: string;
+  clerk_id?: string | null; // original Clerk id when available
+  image?: string | null;
+  imageUrl?: string | null;
+} | null;
 
-export type Session = { id: string; name: string; email: string } | null;
+const KEY = 'FALLBACK_SESSION';
+const NO_GUEST_KEY = 'NO_GUEST_MODE';
+const ACCOUNT_DELETED_KEY = 'ACCOUNT_DELETED_AT';
 
-const ensureMigrations = async () => {
-  try {
-    await migrations.runMigrations();
-  } catch (e) {
-    // ignore — migrations are best-effort here
-  }
+const uuidValidate = (s: any) =>
+  typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
+
+const uuidv4 = () => {
+  const hex = () =>
+    Math.floor((1 + Math.random()) * 0x10000)
+      .toString(16)
+      .substring(1);
+  return `${hex()}${hex()}-${hex()}-${hex()}-${hex()}-${hex()}${hex()}${hex()}`;
 };
 
 export const getSession = async (): Promise<Session> => {
   try {
-    const db = await sqlite.open();
-    const row = await db.get<{ id: string; name: string; email: string }>(
-      'SELECT * FROM local_users LIMIT 1'
-    );
-    return row ? { id: row.id, name: row.name, email: row.email } : null;
-  } catch (e: any) {
-    // If the table doesn't exist yet, attempt to run migrations and retry once.
-    const msg = String(e && e.message ? e.message : e);
-    if (msg.toLowerCase().includes('no such table') || msg.toLowerCase().includes('no such')) {
-      await ensureMigrations();
-      try {
-        const db = await sqlite.open();
-        const row = await db.get<{ id: string; name: string; email: string }>(
-          'SELECT * FROM local_users LIMIT 1'
-        );
-        return row ? { id: row.id, name: row.name, email: row.email } : null;
-      } catch (e2) {
-        return null;
-      }
-    }
+    const raw = await AsyncStorage.getItem(KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as Session;
+  } catch (e) {
     return null;
   }
 };
 
-export const saveSession = async (id: string, name: string, email: string) => {
+/**
+ * Persist a session. If `id` is not a valid UUID (e.g., Clerk id or temporary
+ * token), we generate an internal UUID and store the original value under
+ * `clerk_id` so Neon queries always receive a valid UUID.
+ */
+export const saveSession = async (
+  id: string,
+  name: string,
+  email: string,
+  image?: string | null,
+  imageUrl?: string | null
+) => {
   try {
-    const db = await sqlite.open();
-    const now = new Date().toISOString();
-    await db.run(
-      'INSERT OR REPLACE INTO local_users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-      [id, name, email, now, now]
-    );
+    // Read existing session if present so we can preserve image fields when callers
+    // don't supply them (many callers only pass id/name/email).
+    let existing: any = null;
+    try {
+      const raw = await AsyncStorage.getItem(KEY);
+      if (raw) existing = JSON.parse(raw);
+    } catch (e) {}
+
+    let payload: any = { name: name || '', email: email || '' };
+    if (uuidValidate(id)) {
+      payload.id = id;
+    } else {
+      payload.id = uuidv4();
+      payload.clerk_id = id;
+    }
+
+    // Determine resulting image fields:
+    // - If caller provided `image`/`imageUrl` (including explicit null), use it.
+    // - If caller omitted the parameter (undefined), preserve existing stored value when available.
+    const finalImage = typeof image === 'undefined' ? (existing?.image ?? null) : image;
+    const finalImageUrl = typeof imageUrl === 'undefined' ? (existing?.imageUrl ?? null) : imageUrl;
+
+    if (finalImage) payload.image = finalImage;
+    if (finalImageUrl) payload.imageUrl = finalImageUrl;
+
+    await AsyncStorage.setItem(KEY, JSON.stringify(payload));
     try {
       notifySessionChanged();
     } catch (e) {}
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    if (msg.toLowerCase().includes('no such table') || msg.toLowerCase().includes('no such')) {
-      await ensureMigrations();
-      try {
-        const db = await sqlite.open();
-        const now = new Date().toISOString();
-        await db.run(
-          'INSERT OR REPLACE INTO local_users (id, name, email, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-          [id, name, email, now, now]
-        );
-        try {
-          notifySessionChanged();
-        } catch (e) {}
-      } catch (e2) {
-        // give up
-      }
-    }
+  } catch (e) {
+    console.error('[Session] Failed to save session', e);
   }
 };
 
 export const clearSession = async () => {
   try {
-    const db = await sqlite.open();
-    await db.run('DELETE FROM local_users');
+    await AsyncStorage.removeItem(KEY);
     try {
       notifySessionChanged();
     } catch (e) {}
-  } catch (e: any) {
-    const msg = String(e && e.message ? e.message : e);
-    if (msg.toLowerCase().includes('no such table') || msg.toLowerCase().includes('no such')) {
-      await ensureMigrations();
-      try {
-        const db = await sqlite.open();
-        await db.run('DELETE FROM local_users');
-        try {
-          notifySessionChanged();
-        } catch (e) {}
-      } catch (e2) {
-        // ignore
-      }
-    }
+  } catch (e) {
+    console.warn('[Session] Failed to clear session', e);
   }
 };
 
-export default { getSession, saveSession, clearSession };
+export const setNoGuestMode = async (noGuest: boolean) => {
+  try {
+    if (noGuest) {
+      await AsyncStorage.setItem(NO_GUEST_KEY, '1');
+    } else {
+      await AsyncStorage.removeItem(NO_GUEST_KEY);
+    }
+  } catch (e) {
+    console.warn('[Session] Failed to set no-guest mode', e);
+  }
+};
+
+export const getNoGuestMode = async (): Promise<boolean> => {
+  try {
+    const v = await AsyncStorage.getItem(NO_GUEST_KEY);
+    return v === '1';
+  } catch (e) {
+    return false;
+  }
+};
+
+export const setAccountDeletedAt = async (isoTs: string | null) => {
+  try {
+    if (isoTs) await AsyncStorage.setItem(ACCOUNT_DELETED_KEY, isoTs);
+    else await AsyncStorage.removeItem(ACCOUNT_DELETED_KEY);
+    try {
+      notifySessionChanged();
+    } catch (e) {}
+  } catch (e) {
+    console.warn('[Session] Failed to set account deleted flag', e);
+  }
+};
+
+export const getAccountDeletedAt = async (): Promise<string | null> => {
+  try {
+    const v = await AsyncStorage.getItem(ACCOUNT_DELETED_KEY);
+    return v || null;
+  } catch (e) {
+    return null;
+  }
+};
+
+export default {
+  getSession,
+  saveSession,
+  clearSession,
+  setNoGuestMode,
+  getNoGuestMode,
+  setAccountDeletedAt,
+  getAccountDeletedAt,
+};
