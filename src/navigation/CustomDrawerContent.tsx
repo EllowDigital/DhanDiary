@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   StyleSheet,
-  Alert,
   TouchableOpacity,
   Animated,
   Easing,
@@ -15,6 +14,7 @@ import { useAuth, useUser } from '@clerk/clerk-expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialIcon from '@expo/vector-icons/MaterialIcons';
 import Constants from 'expo-constants';
+import NetInfo from '@react-native-community/netinfo';
 
 // --- CUSTOM IMPORTS ---
 import { colors } from '../utils/design';
@@ -23,6 +23,9 @@ import { performHardSignOut } from '../services/signOutFlow';
 import { resetRoot } from '../utils/rootNavigation';
 import { getSession } from '../db/session';
 import { subscribeSession } from '../utils/sessionEvents';
+import { useToast } from '../context/ToastContext';
+import { tryShowNativeConfirm } from '../utils/nativeConfirm';
+import { isNetOnline } from '../utils/netState';
 
 // --- CONSTANTS ---
 const ACTIVE_COLOR = colors.primary || '#2563EB';
@@ -36,8 +39,24 @@ const CustomDrawerContent = (props: DrawerContentComponentProps) => {
   const insets = useSafeAreaInsets();
   const { signOut: clerkSignOut } = useAuth();
   const { user } = useUser();
+  const { showToast, showActionToast } = useToast();
   const [fallbackSession, setFallbackSession] = useState<any>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean | null>(true);
+
+  useEffect(() => {
+    let mounted = true;
+    NetInfo.fetch().then((state) => {
+      if (mounted) setIsOnline(isNetOnline(state));
+    });
+    const unsub = NetInfo.addEventListener((state) => {
+      if (mounted) setIsOnline(isNetOnline(state));
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
 
   // Animation Refs
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -119,38 +138,61 @@ const CustomDrawerContent = (props: DrawerContentComponentProps) => {
     (props.navigation as any).navigate(routeName);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (isSigningOut) return;
-    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign Out',
-        style: 'destructive',
-        onPress: async () => {
-          if (isSigningOut) return;
-          setIsSigningOut(true);
-          try {
-            await performHardSignOut({
-              clerkSignOut: async () => {
-                await clerkSignOut();
-              },
-              navigateToAuth: () => {
-                try {
-                  resetRoot({ index: 0, routes: [{ name: 'Auth' }] });
-                } catch (e) {
-                  props.navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
-                }
-              },
-            });
-          } catch (e) {
-            console.error('[Drawer] Logout failed', e);
-            Alert.alert('Error', 'Failed to sign out. Please try again.');
-          } finally {
-            setIsSigningOut(false);
-          }
-        },
-      },
-    ]);
+
+    // Sign-out must be done online so we can sync pending changes first.
+    try {
+      const net = await NetInfo.fetch();
+      if (!isNetOnline(net)) {
+        showToast('Please go online to sign out and sync your data to cloud.', 'info', 5000);
+        return;
+      }
+    } catch (e) {
+      // If NetInfo fails, allow the user to proceed.
+    }
+
+    const doSignOut = async () => {
+      if (isSigningOut) return;
+      setIsSigningOut(true);
+      try {
+        await performHardSignOut({
+          clerkSignOut: async () => {
+            await clerkSignOut();
+          },
+          onProgress: (msg) => {
+            // Drawer could also show status if we added state for it.
+          },
+          navigateToAuth: () => {
+            try {
+              resetRoot({ index: 0, routes: [{ name: 'Auth' }] });
+            } catch (e) {
+              props.navigation.reset({ index: 0, routes: [{ name: 'Auth' }] });
+            }
+          },
+        });
+      } catch (e) {
+        console.error('[Drawer] Logout failed', e);
+        showToast('Failed to sign out. Please try again.', 'error');
+      } finally {
+        setIsSigningOut(false);
+      }
+    };
+
+    closeDrawerSafely();
+
+    // Prefer native confirm; fall back to in-app confirm when Android Activity isn't ready.
+    const usedNative = await tryShowNativeConfirm({
+      title: 'Sign Out',
+      message: 'Are you sure you want to sign out?',
+      confirmText: 'Sign Out',
+      destructive: true,
+      onConfirm: doSignOut,
+    });
+
+    if (!usedNative) {
+      showActionToast('Sign out now?', 'Sign Out', doSignOut, 'info', 7000);
+    }
   };
 
   // --- ICON MAPPER ---
@@ -229,7 +271,8 @@ const CustomDrawerContent = (props: DrawerContentComponentProps) => {
               <Text style={styles.profileEmail} numberOfLines={1}>
                 {user?.primaryEmailAddress?.emailAddress ||
                   fallbackSession?.email ||
-                  'Sign in to sync'}
+                  fallbackSession?.email ||
+                  (isOnline === false ? 'Offline' : 'Sign in to sync')}
               </Text>
             </View>
             <MaterialIcon name="chevron-right" size={24} color={colors.border || '#CBD5E1'} />

@@ -4,25 +4,28 @@
     "name": "DhanDiary",
     "slug": "dhandiary",
     "scheme": "dhandiary",
-    "version": "2.5.0",
+    "version": "2.5.2",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
-    "jsEngine": "hermes",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
+    "jsEngine": "hermes",
+    "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "com.ellowdigital.dhandiary",
-      "buildNumber": "250",
-      "supportsTablet": true
+      "buildNumber": "252",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Allow DhanDiary to access your photo library to update your profile picture."
+      }
     },
     "android": {
       "package": "com.ellowdigital.dhandiary",
-      "versionCode": 250,
+      "versionCode": 252,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -53,12 +56,13 @@
           "faceIDPermission": "Allow DhanDiary to use Face ID to secure your data."
         }
       ],
+      "expo-image-picker",
       [
         "expo-build-properties",
         {
           "android": {
-            "enableHermes": true,
             "minSdkVersion": 24,
+            "enableHermes": true,
             "abiFilters": ["arm64-v8a"],
             "ndk": {
               "debugSymbolLevel": "NONE"
@@ -69,7 +73,7 @@
     ],
     "updates": {
       "enabled": true,
-      "checkAutomatically": "ON_LOAD",
+      "checkAutomatically": "NEVER",
       "fallbackToCacheTimeout": 0,
       "url": "https://u.expo.dev/77c33e0a-8d3a-4f5b-afcf-72967c9af0bf"
     },
